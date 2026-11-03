@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Nginx 保留明确版本标签并取消摘要锁定。
+
 ## 0.1.0-alpha.1 - 2026-10-25
 
 - 支持在节点上部署静态网站和反向代理，提供 HTTPS、WebSocket 和可选 IPv6 监听。
