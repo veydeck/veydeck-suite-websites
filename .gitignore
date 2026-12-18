@@ -5,3 +5,4 @@ frontend/dist/
 .env
 .eslintcache
 data/
+*/skills/*
