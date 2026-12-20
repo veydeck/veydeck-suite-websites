@@ -1,6 +1,6 @@
 services:
   manager:
-    image: veydeck/website-manager:0.1.0-alpha.1
+    image: veydeck/website-manager:0.1.0-alpha.3
     restart: unless-stopped
     environment:
       VEYDECK_WEBSITE_DATA_DIR: /data
@@ -16,7 +16,13 @@ services:
     volumes:
       - ${VEYDECK_SUITE_DATA_DIR:-/opt/veydeck/data/www/websites}:/data
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      test:
+        - CMD-SHELL
+        - >-
+          test "$$(curl --noproxy '*' --silent --show-error --output /dev/null --write-out '%{http_code}'
+          --cacert "$${VEYDECK_ENTRY_TLS_CA_FILE}"
+          --resolve "$${VEYDECK_ENTRY_TLS_SERVER_NAME}:8080:127.0.0.1"
+          "https://$${VEYDECK_ENTRY_TLS_SERVER_NAME}:8080/health")" = 200
       interval: 10s
       timeout: 3s
       retries: 5

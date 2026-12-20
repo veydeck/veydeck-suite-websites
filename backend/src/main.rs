@@ -11,14 +11,7 @@ mod model;
 mod performance;
 mod store;
 
-use axum::{
-    Router,
-    body::Body,
-    http::{Request, StatusCode},
-    middleware::{self, Next},
-    response::Response,
-    routing::get,
-};
+use axum::{Router, routing::get};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -34,7 +27,6 @@ pub struct App {
     runtime: Option<RuntimeClient>,
     publish_lock: Arc<AsyncMutex<()>>,
     file_lock: Mutex<()>,
-    entry_token: Option<String>,
 }
 impl App {
     /// 根据稳定站点标识定位固定 root。
@@ -48,28 +40,9 @@ impl App {
             .map_err(|_| error::Error::bad("DATABASE_UNAVAILABLE", "数据库状态不可用"))
     }
 }
-/// 校验 Agent 注入的入口凭据，阻止绕过主控直接访问管理服务。
-async fn authenticate(
-    axum::extract::State(app): axum::extract::State<Arc<App>>,
-    request: Request<Body>,
-    next: Next,
-) -> std::result::Result<Response, StatusCode> {
-    if request.uri().path() == "/health" {
-        return Ok(next.run(request).await);
-    }
-    if let Some(expected) = &app.entry_token {
-        let token = request
-            .headers()
-            .get("x-veydeck-entry-token")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        if token.as_bytes() != expected.as_bytes() {
-            return Err(StatusCode::UNAUTHORIZED);
-        }
-    }
-    Ok(next.run(request).await)
-}
-/// 初始化目录、恢复中断发布后启动 HTTP 服务。
+mod entry;
+
+/// 初始化目录、恢复中断发布后启动 HTTPS 服务。
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -86,15 +59,6 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         std::fs::create_dir_all(instance.join(folder))?;
     }
     std::fs::create_dir_all(root.join("sites"))?;
-    let entry_token = if dev {
-        None
-    } else {
-        let token = std::fs::read_to_string(std::env::var("VEYDECK_ENTRY_TOKEN_FILE")?)?;
-        if token.trim().is_empty() {
-            return Err("入口凭据为空".into());
-        }
-        Some(token.trim().into())
-    };
     let runtime = if dev {
         None
     } else {
@@ -108,7 +72,6 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         runtime,
         publish_lock: Arc::new(AsyncMutex::new(())),
         file_lock: Mutex::new(()),
-        entry_token,
     });
     api::recover(&app)?;
     migration::migrate(&app)?;
@@ -143,7 +106,6 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .fallback_service(
             tower_http::services::ServeDir::new(static_dir).append_index_html_on_directories(true),
         )
-        .layer(middleware::from_fn_with_state(app.clone(), authenticate))
         .with_state(app.clone());
     let address = if dev {
         "127.0.0.1:8080"
@@ -155,8 +117,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if dev && !socket_address.ip().is_loopback() {
         return Err("开发模式只允许 loopback 监听".into());
     }
-    let listener = tokio::net::TcpListener::bind(socket_address).await?;
-    tracing::info!(address, "网站管理服务启动");
-    axum::serve(listener, routes).await?;
+    entry::serve(socket_address, routes, async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await?;
     Ok(())
 }

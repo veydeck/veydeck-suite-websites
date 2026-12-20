@@ -160,7 +160,6 @@ mod tests {
             runtime: None,
             publish_lock: Arc::new(tokio::sync::Mutex::new(())),
             file_lock: Mutex::new(()),
-            entry_token: None,
         };
         let old = root.path().join("sites").join(&id).join("root");
         files::initialize(&old).unwrap();

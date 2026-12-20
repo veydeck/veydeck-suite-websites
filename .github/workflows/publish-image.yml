@@ -8,7 +8,7 @@ on:
       version:
         description: 网站管理镜像版本
         required: true
-        default: 0.1.0-alpha.1
+        default: 0.1.0-alpha.3
         type: string
 
 permissions:

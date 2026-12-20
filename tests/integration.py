@@ -8,6 +8,9 @@ import os
 from pathlib import Path
 import socket
 import socketserver
+import ssl
+import base64
+import hashlib
 import subprocess
 import tempfile
 import threading
@@ -43,7 +46,14 @@ def main():
         runtime_token = uuid.uuid4().hex
         entry_token = uuid.uuid4().hex
         api_port, site_port = port(), port()
-        base = f'http://127.0.0.1:{api_port}/api/'
+        base = f'https://127.0.0.1:{api_port}/api/'
+        cert, key = root/'entry.pem', root/'entry.key'
+        execute(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
+                 '-nodes', '-keyout', str(key), '-out', str(cert), '-days', '1',
+                 '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1'])
+        entry_tls = ssl.create_default_context(cafile=str(cert))
+        spki = subprocess.check_output(['openssl', 'pkey', '-in', str(key), '-pubout', '-outform', 'DER'])
+        pin = base64.b64encode(hashlib.sha256(spki).digest()).decode()
         prefix = root / 'instances' / instance
         (root / 'token').write_text(runtime_token)
         (root / 'entry-token').write_text(entry_token)
@@ -91,7 +101,7 @@ def main():
 
         server = Server(str(root/'agent.sock'), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        env = {**os.environ, 'VEYDECK_WEBSITE_DATA_DIR': str(root), 'VEYDECK_SUITE_INSTANCE_ID': instance, 'VEYDECK_SUITE_ID': 'veydeck.websites', 'VEYDECK_ENTRY_TOKEN_FILE': str(root/'entry-token'), 'VEYDECK_AGENT_RUNTIME': str(root/'runtime.json'), 'VEYDECK_WEBSITE_LISTEN': f'127.0.0.1:{api_port}', 'RUST_LOG': 'info'}
+        env = {**os.environ, 'VEYDECK_ENTRY_TLS_CERT_FILE':str(cert), 'VEYDECK_ENTRY_TLS_KEY_FILE':str(key), 'VEYDECK_WEBSITE_DATA_DIR': str(root), 'VEYDECK_SUITE_INSTANCE_ID': instance, 'VEYDECK_SUITE_ID': 'veydeck.websites', 'VEYDECK_ENTRY_TOKEN_FILE': str(root/'entry-token'), 'VEYDECK_AGENT_RUNTIME': str(root/'runtime.json'), 'VEYDECK_WEBSITE_LISTEN': f'127.0.0.1:{api_port}', 'RUST_LOG': 'info'}
         log = (root/'manager.log').open('w')
         process = subprocess.Popen([str(REPO/'target/debug/veydeck-website-manager')], cwd=REPO, env=env, stdout=log, stderr=log)
 
@@ -106,7 +116,7 @@ def main():
                 body = None
             request = urllib.request.Request(base+path, data=body, headers=headers, method=method)
             try:
-                response = urllib.request.urlopen(request, timeout=15)
+                response = urllib.request.urlopen(request, timeout=15, context=entry_tls)
             except urllib.error.HTTPError as error:
                 response = error
             value = response.read()
@@ -146,10 +156,10 @@ def main():
             assert default_ca['publicKey']=='EC 256 bit' and not any('private' in k.lower() for k in default_ca)
             # 管理凭据必需，不能从共享网络直接绕过主控。
             try:
-                urllib.request.urlopen(base+'state')
+                urllib.request.urlopen(base+'state', context=entry_tls)
                 raise AssertionError('unauthorized API was accepted')
             except urllib.error.HTTPError as error:
-                assert error.code == 401
+                assert error.code == 403
             execute(['docker', 'run', '-d', '--name', container, '--network', 'host', '--ulimit', 'nofile=65536:65536', '--read-only', '--tmpfs', '/tmp', '--tmpfs', '/var/run/nginx', '-v', f'{root}:{root}:ro', '-v', f'{prefix}/logs:{prefix}/logs', 'nginx:1.30.6-trixie@sha256:a7675fcee220f59b4a99f7098c06a0d5d999c2c0ee37c0211efb780536e5cb20', '/usr/sbin/nginx', '-e', 'stderr', '-c', str(prefix/'current/nginx.conf'), '-g', 'daemon off;'])
             time.sleep(.5)
             site = api('sites', 'POST', {'id':'', 'revision':0,'name':'集成网站','enabled':True,'domains':['test.example'],'listenIp':'127.0.0.1','port':site_port,'kind':'static','runDir':'.','spa':False,'upstream':'http://127.0.0.1:3000','certificateId':None,'advanced':''})
@@ -288,7 +298,6 @@ def main():
             (cert_path/'metadata.json').write_text(json.dumps({'id':cert['id'],'name':'旧证书名称','notBefore':'old date','notAfter':'old date'}))
             site['certificateId']=cert['id']
             site=api('sites/'+sid,'PUT',site)
-            import ssl
             request=urllib.request.Request(f'https://127.0.0.1:{site_port}/',headers={'Host':'test.example'})
             with urllib.request.urlopen(request,context=ssl._create_unverified_context()) as response:
                 assert response.read()==b'dist version'
@@ -345,7 +354,7 @@ def main():
             # 一致性归档可读取，数据库完整且不包含运行 socket。
             import io,tarfile,sqlite3
             request=urllib.request.Request(base+'backup',headers={'x-veydeck-entry-token':entry_token})
-            with urllib.request.urlopen(request) as response: archive=tarfile.open(fileobj=io.BytesIO(response.read()),mode='r:gz')
+            with urllib.request.urlopen(request,context=entry_tls) as response: archive=tarfile.open(fileobj=io.BytesIO(response.read()),mode='r:gz')
             names=archive.getnames();db_name=f'instances/{instance}/state/websites.db'
             ca_key_name=f'instances/{instance}/authorities/{default_ca["id"]}/key.pem'
             assert ca_key_name in names and archive.getmember(ca_key_name).mode&0o777==0o600
@@ -390,7 +399,7 @@ def main():
             api('sites/'+second['id']+'?deleteFiles=true','DELETE',expected=204)
             assert not second_dir.parent.exists()
             execute(['openssl','req','-x509','-new','-key',str(root/'key.pem'),'-out',str(root/'browser-cert.pem'),'-days','90','-subj','/CN=test.example/O=Veydeck Test CA','-addext','subjectAltName=DNS:test.example,DNS:*.test.example,IP:192.0.2.1,IP:2001:db8::1'])
-            print(execute(['node',str(REPO/'tests/browser.cjs')],env={**os.environ,'WEBSITE_BASE':base.removesuffix('api/'),'WEBSITE_ENTRY_TOKEN':entry_token,'WEBSITE_PORT':str(port()),'WEBSITE_CERT_PATH':str(root/'browser-cert.pem'),'WEBSITE_KEY_PATH':str(root/'key.pem')}))
+            print(execute(['node',str(REPO/'tests/browser.cjs')],env={**os.environ,'WEBSITE_ENTRY_PIN':pin,'WEBSITE_BASE':base.removesuffix('api/'),'WEBSITE_ENTRY_TOKEN':entry_token,'WEBSITE_PORT':str(port()),'WEBSITE_CERT_PATH':str(root/'browser-cert.pem'),'WEBSITE_KEY_PATH':str(root/'key.pem')}))
             print('PASS: auth, automatic reload, index directory, domain uniqueness, direct files, run directory, conflict, failed save recovery, removed WAF routes and fields, split configs/logs, TLS, proxy, WebSocket, backup, direct delete')
         except Exception:
             for error_log in (prefix/'logs').rglob('error.log'):

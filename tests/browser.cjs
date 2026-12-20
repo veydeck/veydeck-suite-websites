@@ -2,7 +2,7 @@
 const {chromium,expect}=require('../frontend/node_modules/@playwright/test');
 const assert=require('node:assert/strict');
 (async()=>{
- const browser=await chromium.launch({headless:true});
+ const browser=await chromium.launch({headless:true,args:['--ignore-certificate-errors-spki-list='+process.env.WEBSITE_ENTRY_PIN]});
  try {
   const context=await browser.newContext({extraHTTPHeaders:{'x-veydeck-entry-token':process.env.WEBSITE_ENTRY_TOKEN},locale:'zh-CN',timezoneId:'Asia/Shanghai',viewport:{width:1280,height:900}});
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
