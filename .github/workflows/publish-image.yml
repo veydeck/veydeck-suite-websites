@@ -1,4 +1,5 @@
 name: Publish Docker Image
+run-name: Publish veydeck/website:0.1.0-alpha.4
 
 on:
   workflow_dispatch:
@@ -17,7 +18,7 @@ jobs:
 
       - name: Read workspace version from Cargo.toml
         run: |
-          version="$(./set-version.sh --print)"
+          version="$(./set-version.sh --check)"
           echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Validate release tag
