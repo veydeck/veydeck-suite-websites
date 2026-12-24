@@ -9,7 +9,7 @@ if [[ $# -ne 0 ]]; then
     exit 1
 fi
 VERSION="$("$REPO_ROOT/set-version.sh" --print)"
-IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-veydeck/website-manager}"
+IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-veydeck/website}"
 IMAGE_NAME="$IMAGE_REPOSITORY:$VERSION"
 BUILD_ARGS=()
 if [[ -n "${CARGO_REGISTRY_MIRROR:-}" ]]; then

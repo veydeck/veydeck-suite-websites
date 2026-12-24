@@ -10,7 +10,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     env:
-      IMAGE_REPOSITORY: veydeck/website-manager
+      IMAGE_REPOSITORY: veydeck/website
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -60,5 +60,5 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: veydeck/website-manager
+          repository: ${{ env.IMAGE_REPOSITORY }}
           readme-filepath: README.md
