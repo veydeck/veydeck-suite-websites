@@ -1,0 +1,135 @@
+/** 模拟服务端读写分离的失败场景，验证刷新不会清空内容或改变布局。 */
+const {
+  chromium,
+  expect,
+} = require("../frontend/node_modules/@playwright/test");
+const path = require("node:path");
+
+/** 所有请求均在浏览器中拦截，不访问真实管理服务。 */
+async function check(browser, width, height, colorScheme) {
+  const page = await browser.newPage({
+    locale: "zh-CN",
+    viewport: { width, height },
+    colorScheme,
+  });
+  page.setDefaultTimeout(4000);
+  let reads = 0,
+    logReads = 0;
+  const initial = Promise.withResolvers(),
+    refresh = Promise.withResolvers();
+  const site = {
+    id: "example",
+    name: "demo".repeat(45),
+    revision: 1,
+    directory: "demo",
+    domains: ["demo.example"],
+    kind: "static",
+    port: 80,
+    enabled: true,
+    runDir: ".",
+  };
+  const failure = { status: 503, json: { error: "模拟读取失败" } };
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== "https://suite.test") return route.abort();
+    const uri = url.pathname;
+    if (uri === "/api/state") {
+      if (++reads === 1) await initial.promise;
+      if (reads !== 2) return route.fulfill(failure);
+      return route.fulfill({
+        json: { sites: [site], certificates: [], hostDataDir: "/demo" },
+      });
+    }
+    if (uri === "/api/sites/example" && route.request().method() === "PUT") {
+      return route.fulfill({
+        json: { ...route.request().postDataJSON(), revision: 2 },
+      });
+    }
+    if (uri === "/api/logs") {
+      if (++logReads === 2) {
+        await refresh.promise;
+        return route.fulfill(failure);
+      }
+      return route.fulfill({
+        json:
+          logReads === 1
+            ? Array.from({ length: 150 }, (_, i) => "line " + i)
+            : [],
+      });
+    }
+    if (uri.startsWith("/api/")) return route.abort();
+    return route.fulfill({
+      path: path.join(
+        __dirname,
+        "../frontend/dist",
+        uri === "/" ? "index.html" : uri,
+      ),
+    });
+  });
+  await page.goto("https://suite.test/");
+  const ui = (name) => page.locator('[data-ui="' + name + '"]');
+  await expect(page.getByRole("status")).toContainText("加载中");
+  await expect(ui("sites-table")).toHaveCount(0);
+  initial.resolve();
+  await ui("retry-state").click();
+  const table = ui("sites-table"),
+    toast = page.locator(".vl-toast-container");
+  await expect(table.locator("tbody .log-value")).toHaveAttribute(
+    "title",
+    site.name,
+  );
+  const heightBefore = await table.evaluate((el) => el.clientHeight);
+  await ui("table-site-directory").click();
+  await expect(toast).toContainText("请从 Veydeck");
+  await ui("delete-site").click();
+  await expect(page.getByRole("dialog")).not.toContainText("请从 Veydeck");
+  await page.keyboard.press("Escape");
+  await expect(table).toHaveJSProperty("clientHeight", heightBefore);
+
+  await ui("edit-site").click();
+  await ui("site-domains").fill("");
+  await ui("save-site").click();
+  await expect(ui("site-domains")).toBeFocused();
+  await ui("site-domains").fill("demo.example");
+  const name = page.getByLabel("名称", { exact: true });
+  await name.fill("保存的名称");
+  await ui("save-site").click();
+  await expect(toast).toContainText("操作已生效");
+  await name.fill("未保存的草稿");
+  await page.keyboard.press("Escape");
+  await expect(table).toContainText("保存的名称");
+  await expect(table).not.toContainText("未保存的草稿");
+
+  await ui("workspace-menu")
+    .getByRole("button", { name: "日志", exact: true })
+    .click();
+  await expect(ui("log-text")).toContainText("line 149");
+  const log = ui("engine-log");
+  await log.evaluate((el) => (el.scrollTop = 200));
+  await ui("refresh-logs").click();
+  await expect(log).toHaveAttribute("aria-busy", "true");
+  await expect(log).toHaveJSProperty("scrollTop", 200);
+  refresh.resolve();
+  await expect(toast).toContainText("模拟读取失败");
+  await expect(log).toHaveJSProperty("scrollTop", 200);
+  await expect(ui("log-text")).toContainText("line 149");
+  await ui("refresh-logs").click();
+  await expect(ui("empty-log")).toBeVisible();
+  await page.close();
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    await check(browser, 960, 610, "dark");
+    await check(browser, 1280, 770, "light");
+    console.log(
+      "PASS: 首次重试、弹窗隔离、保存后刷新失败、长文本和日志滚动位置",
+    );
+  } finally {
+    await browser.close();
+  }
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

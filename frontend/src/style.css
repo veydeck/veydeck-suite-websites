@@ -185,3 +185,39 @@ small {
 .list-page > p {
   margin: 0;
 }
+
+/* 日志只滚动内容区，刷新不卸载当前输出。 */
+.content:has(> .log-viewer) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.log-viewer {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.log-viewer .log {
+  margin: 0;
+  min-height: 100%;
+}
+.region-state {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  color: var(--vdl-text-secondary);
+}
+.field-error {
+  color: var(--vdl-danger);
+}
+textarea[aria-invalid="true"] {
+  border-color: var(--vdl-danger);
+}
+body:has([data-page="website-manager"]) .vl-toast-container {
+  /* 避开右侧的刷新、分页和弹窗确认按钮。 */
+  right: auto;
+  left: var(--vdl-space-4);
+  top: auto;
+  bottom: var(--vdl-space-4);
+}

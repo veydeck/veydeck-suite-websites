@@ -9,15 +9,16 @@
 本地构建管理镜像：
 
 ```bash
-./build-image.sh 0.1.0-alpha.1
-docker compose pull nginx
+./build-image.sh
 ```
 
-不传版本时，从 `backend/Cargo.toml` 读取默认版本；也可通过 `RELEASE_VERSION` 设置版本、`IMAGE_REPOSITORY` 覆盖镜像仓库，通过 `CARGO_REGISTRY_MIRROR` 指定构建时的 Cargo 镜像源。前端和后端在 Dockerfile 内构建，宿主机只需安装 Docker。
+本地构建需要 Docker 和 Python 3.11 或更高版本，前端和后端均在 Dockerfile 内构建。通过 `IMAGE_REPOSITORY` 覆盖镜像仓库，通过 `CARGO_REGISTRY_MIRROR` 指定构建时的 Cargo 镜像源。
 
-在 GitHub Actions 中手动运行 **Publish Docker Image**，填写版本后发布 `veydeck/website-manager:<版本>` 并同步 Docker Hub README。仓库需配置 `DOCKERHUB_USERNAME` 和 `DOCKERHUB_TOKEN` 两个 Actions Secrets。该工作流仅发布管理镜像，Nginx 继续使用官方镜像。
+套件版本统一定义在根目录 `Cargo.toml` 的 `[workspace.package]` 中，后端通过 `version.workspace = true` 继承。运行 `./set-version.sh --print` 查看版本，运行 `./set-version.sh <版本号>` 同步更新根目录清单和 `Cargo.lock`。版本号不带 `v` 前缀。
 
-套件清单位于 `veydeck-suites` 仓库的 `suites/veydeck.websites`，在该仓库执行以下命令生成安装包：
+在 GitHub Actions 中手动运行 **Publish Docker Image**，自动读取套件版本，发布 `veydeck/website-manager:<版本>` 并同步 Docker Hub README。仓库需配置 `DOCKERHUB_USERNAME` 和 `DOCKERHUB_TOKEN` 两个 Actions Secrets。该工作流仅发布管理镜像，Nginx 继续使用官方镜像。
+
+套件清单和 Compose 配置由 `veydeck-suites` 仓库的 `suites/veydeck.websites` 目录统一维护。在该仓库执行以下命令生成安装包：
 
 ```bash
 bash scripts/package.sh suites/veydeck.websites

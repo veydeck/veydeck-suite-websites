@@ -34,7 +34,6 @@
   "协议": "Protocol",
   "即将过期": "Expiring soon",
   "压缩级别，1～9；越高消耗的 CPU 越多": "Compression level, 1–9; higher levels use more CPU",
-  "参数 {directive}：{hint}": "Parameter {directive}: {hint}",
   "反向代理": "Reverse proxy",
   "取消": "Cancel",
   "同一端口内域名不能重复，不同端口可以复用域名或 IP；填写 0.0.0.0 可接收该端口的所有域名。代号在节点内唯一，创建后固定。": "Domains must be unique on the same port. Reuse domains or IPs on different ports, or enter 0.0.0.0 to match any domain on that port. The code is unique on the node and cannot be changed after creation.",
@@ -130,5 +129,17 @@
   "默认仅监听 IPv4；开启后同时监听 [::]:{port}。": "IPv4 only by default. Enable to also listen on [::]:{port}.",
   "默认使用主域名": "Defaults to the primary domain",
   "默认使用第一个域名，可自行修改": "Defaults to the first domain; editable",
-  "请选择": "Select an option"
+  "请选择": "Select an option",
+  "加载中…": "Loading…",
+  "重试": "Retry",
+  "操作失败": "Operation failed",
+  "操作成功": "Operation completed",
+  "刷新失败": "Refresh failed",
+  "操作已生效，列表刷新失败，请手动刷新。": "Changes applied. The list could not be refreshed. Refresh it manually.",
+  "证书已删除": "Certificate deleted",
+  "证书已上传": "Certificate uploaded",
+  "放弃未保存的修改？": "Discard unsaved changes?",
+  "刷新将替换当前输入。": "Refreshing will replace your current input.",
+  "放弃并刷新": "Discard and refresh",
+  "端口必须是 1 到 65535 之间的整数": "Enter a whole number from 1 to 65535."
 }

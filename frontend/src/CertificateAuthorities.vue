@@ -2,7 +2,6 @@
 /** 实例私有根证书的创建、查看、下载和网站证书签发。 */
 import { computed, onMounted, onBeforeUnmount, ref } from "vue";
 import {
-  VeyAlert,
   VeyButton,
   VeyDescriptions,
   VeyDialog,
@@ -11,16 +10,16 @@ import {
   VeyTag,
 } from "@veydeck/vue";
 import { api, apiResponse } from "./api";
-import { errorMessage, LocalizedError } from "./i18n";
+import { notify, afterChange } from "./feedback";
 import PaginatedTable from "./PaginatedTable.vue";
 import { locale, t } from "./bridge";
 import { certificateStatus, formatCertificateTime } from "./certificates";
 import type { Certificate, CertificateAuthority } from "./types";
+const missingDomain = ref(false);
 const emit = defineEmits<{ issued: [certificate: Certificate] }>();
 const roots = ref<CertificateAuthority[]>([]),
   busy = ref(false),
-  error = ref<unknown>(""),
-  notice = ref("");
+  loaded = ref(false);
 const createDialog = ref(false),
   detail = ref<CertificateAuthority | null>(null),
   signing = ref<CertificateAuthority | null>(null);
@@ -42,12 +41,10 @@ const algorithms = [
 async function run(action: () => Promise<void>) {
   if (busy.value) return;
   busy.value = true;
-  error.value = "";
-  notice.value = "";
   try {
     await action();
   } catch (e) {
-    error.value = e;
+    notify(e);
   } finally {
     busy.value = false;
   }
@@ -55,6 +52,7 @@ async function run(action: () => Promise<void>) {
 /** 从实例管理接口读取根证书公开信息。 */
 async function load() {
   roots.value = await api<CertificateAuthority[]>("certificate-authorities");
+  loaded.value = true;
 }
 /** 时间跟随主控语言和浏览器时区。 */
 function date(value: number) {
@@ -66,7 +64,6 @@ function status(value: CertificateAuthority) {
 }
 /** 打开空白创建表单，默认使用 EC 256 与十年有效期。 */
 function prepareCreate() {
-  error.value = "";
   rootInput.value = {
     name: "",
     organization: "Veydeck",
@@ -82,20 +79,23 @@ async function create() {
     years: Number(rootInput.value.years),
   });
   createDialog.value = false;
-  await load();
-  notice.value = "根证书已创建";
+  await afterChange("根证书已创建", load);
 }
 /** 从指定根证书发起签发，不要求先创建新的根。 */
 function prepareIssue(root: CertificateAuthority) {
-  error.value = "";
   issueInput.value = { domains: "", algorithm: "ec256", years: 10 };
+  missingDomain.value = false;
   signing.value = root;
 }
 /** 签发成功后回到网站证书列表，供用户直接选择配置网站。 */
 async function issue() {
   if (!signing.value) return;
   const domains = issueInput.value.domains.split(/[\s,，]+/).filter(Boolean);
-  if (!domains.length) throw new LocalizedError("请填写域名或 IP");
+  if (!domains.length) {
+    missingDomain.value = true;
+    document.getElementById("issue-domains")?.focus();
+    return;
+  }
   const value = await api<Certificate>(
     `certificate-authorities/${signing.value.id}/issue`,
     "POST",
@@ -152,26 +152,15 @@ onBeforeUnmount(() => clearInterval(timer));
     data-page="certificate-authorities"
     :aria-busy="busy"
   >
-    <VeyAlert
-      v-if="error"
-      type="error"
-      :description="errorMessage(error)"
-      closable
-      @close="error = ''"
-    />
-    <VeyAlert
-      v-if="notice"
-      type="success"
-      :description="t(notice)"
-      closable
-      @close="notice = ''"
-    />
     <div class="section-toolbar">
-      <VeyButton type="primary" :disabled="busy" @click="prepareCreate">{{
-        t("创建根证书")
-      }}</VeyButton
-      ><VeyButton :disabled="busy" @click="run(load)">{{
-        t("刷新")
+      <VeyButton
+        type="primary"
+        :disabled="busy"
+        data-ui="create-root"
+        @click="prepareCreate"
+        >{{ t("创建根证书") }}</VeyButton
+      ><VeyButton :disabled="busy" data-ui="refresh-roots" @click="run(load)">{{
+        t(loaded || busy ? "刷新" : "重试")
       }}</VeyButton>
     </div>
     <p class="muted">
@@ -181,10 +170,11 @@ onBeforeUnmount(() => clearInterval(timer));
         )
       }}
     </p>
-    <div v-if="busy && !roots.length" role="status">
+    <div v-if="!loaded && busy" class="region-state" role="status">
       {{ t("正在读取根证书…") }}
     </div>
     <PaginatedTable
+      v-else-if="loaded"
       :label="t('自签证书')"
       :data="roots"
       row-key="id"
@@ -209,7 +199,7 @@ onBeforeUnmount(() => clearInterval(timer));
       ]"
     >
       <template #name="{ row }"
-        ><span class="log-value">{{ row.name }}</span>
+        ><span class="log-value" :title="row.name">{{ row.name }}</span>
       </template>
       <template #status="{ row }"
         ><VeyTag :type="status(row).type">{{
@@ -223,6 +213,7 @@ onBeforeUnmount(() => clearInterval(timer));
           <VeyButton
             size="small"
             :disabled="busy || clock < row.notBefore || clock >= row.notAfter"
+            data-ui="issue-certificate"
             @click="prepareIssue(row)"
             >{{ t("签发证书") }}</VeyButton
           ><VeyButton size="small" @click="detail = row">{{
@@ -231,6 +222,7 @@ onBeforeUnmount(() => clearInterval(timer));
           ><VeyButton
             size="small"
             :disabled="busy"
+            data-ui="download-root"
             @click="run(() => download(row))"
             >{{ t("下载") }}</VeyButton
           >
@@ -265,20 +257,20 @@ onBeforeUnmount(() => clearInterval(timer));
             v-model.number="rootInput.years"
             type="number"
             :min="1"
-            :max="99" /></label
-        ><VeyAlert
-          v-if="error"
-          type="error"
-          :description="errorMessage(error)"
-        />
+            :max="99"
+        /></label>
       </div>
       <template #footer
         ><VeyButton :disabled="busy" @click="createDialog = false">{{
           t("取消")
         }}</VeyButton
-        ><VeyButton type="primary" :disabled="busy" @click="run(create)">{{
-          t("确认创建")
-        }}</VeyButton></template
+        ><VeyButton
+          type="primary"
+          :disabled="busy"
+          data-ui="save-root"
+          @click="run(create)"
+          >{{ t("确认创建") }}</VeyButton
+        ></template
       >
     </VeyDialog>
     <VeyDialog
@@ -293,9 +285,20 @@ onBeforeUnmount(() => clearInterval(timer));
           >{{ t("域名或 IP")
           }}<VeyInput
             v-model="issueInput.domains"
+            id="issue-domains"
+            :invalid="missingDomain"
+            :aria-describedby="missingDomain ? 'issue-error' : undefined"
+            @update:model-value="missingDomain = false"
             type="textarea"
             :rows="5"
-            :placeholder="t('每行一项，支持通配域名、IPv4 和 IPv6')" /></label
+            :placeholder="t('每行一项，支持通配域名、IPv4 和 IPv6')"
+          /><small
+            v-if="missingDomain"
+            id="issue-error"
+            class="field-error"
+            role="alert"
+            >{{ t("请填写域名或 IP") }}</small
+          ></label
         ><label
           >{{ t("密钥算法")
           }}<VeySelect
@@ -312,19 +315,18 @@ onBeforeUnmount(() => clearInterval(timer));
             :max="99"
         /></label>
         <p class="muted">{{ t("实际有效期不超过所选根证书的到期时间。") }}</p>
-        <VeyAlert
-          v-if="error"
-          type="error"
-          :description="errorMessage(error)"
-        />
       </div>
       <template #footer
         ><VeyButton :disabled="busy" @click="signing = null">{{
           t("取消")
         }}</VeyButton
-        ><VeyButton type="primary" :disabled="busy" @click="run(issue)">{{
-          t("确认签发")
-        }}</VeyButton></template
+        ><VeyButton
+          type="primary"
+          :disabled="busy"
+          data-ui="confirm-issue"
+          @click="run(issue)"
+          >{{ t("确认签发") }}</VeyButton
+        ></template
       >
     </VeyDialog>
     <VeyDialog

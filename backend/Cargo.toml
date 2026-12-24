@@ -1,11 +1,11 @@
 [package]
 name = "veydeck-website-manager"
-version = "0.1.0-alpha.3"
+version.workspace = true
 edition = "2024"
 license = "MIT"
 
 [dependencies]
-veydeck-suite-runtime-sdk = "0.1.0"
+veydeck-suite-runtime-sdk = "0.2.0"
 
 axum-server = { version = "0.7.3", features = ["tls-rustls-no-provider"] }
 constant_time_eq = "0.4"

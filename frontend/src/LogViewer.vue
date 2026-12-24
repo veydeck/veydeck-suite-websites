@@ -1,14 +1,15 @@
 <script setup lang="ts">
 /** 访问日志按字段展示，服务错误日志保留文本。 */
 import { computed } from "vue";
-import { VeyAlert, VeyTable, VeyTag } from "@veydeck/vue";
+import { VeyButton, VeyTable, VeyTag } from "@veydeck/vue";
 import { logEntries } from "./logs";
-import { locale, t, errorMessage } from "./i18n";
+import { locale, t } from "./i18n";
+defineEmits<{ retry: [] }>();
 const props = defineProps<{
   kind: string;
   lines: string[];
   loading: boolean;
-  error: unknown;
+  loaded: boolean;
 }>();
 const entries = computed(() => logEntries(props.lines, locale.value));
 const columns = computed(() => [
@@ -20,13 +21,18 @@ const columns = computed(() => [
 ]);
 </script>
 <template>
-  <div class="editor" data-ui="log-viewer" :aria-busy="loading">
-    <VeyAlert v-if="error" type="error" :description="errorMessage(error)" />
-    <div v-if="loading" class="muted" role="status">
-      {{ t("正在读取日志…") }}
+  <div class="editor log-viewer" data-ui="log-viewer" :aria-busy="loading">
+    <div v-if="!loaded" class="region-state" role="status">
+      <span v-if="loading">{{ t("正在读取日志…") }}</span
+      ><VeyButton v-else data-ui="retry-logs" @click="$emit('retry')">{{
+        t("重试")
+      }}</VeyButton>
+    </div>
+    <div v-else-if="!lines.length" class="region-state" data-ui="empty-log">
+      {{ t("暂无日志") }}
     </div>
     <pre v-else-if="kind === 'error'" class="log" data-ui="log-text">{{
-      lines.join("\n") || t("暂无日志")
+      lines.join("\n")
     }}</pre>
     <VeyTable
       v-else

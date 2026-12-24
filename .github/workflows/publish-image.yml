@@ -1,15 +1,7 @@
 name: Publish Docker Image
 
-run-name: "website-manager image ${{ inputs.version }}"
-
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: 网站管理镜像版本
-        required: true
-        default: 0.1.0-alpha.3
-        type: string
 
 permissions:
   contents: write
@@ -19,18 +11,18 @@ jobs:
     runs-on: ubuntu-latest
     env:
       IMAGE_REPOSITORY: veydeck/website-manager
-      RELEASE_VERSION: ${{ inputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Read workspace version from Cargo.toml
+        run: |
+          version="$(./set-version.sh --print)"
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+
       - name: Validate release tag
         shell: bash
         run: |
-          if [[ ! "$RELEASE_VERSION" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; then
-            echo "Invalid image version: $RELEASE_VERSION"
-            exit 1
-          fi
           git check-ref-format "refs/tags/$RELEASE_VERSION"
           REMOTE_TAG=$(git ls-remote --tags origin "refs/tags/$RELEASE_VERSION")
           if [[ -n "$REMOTE_TAG" ]]; then
@@ -48,7 +40,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build image
-        run: ./build-image.sh "$RELEASE_VERSION"
+        run: ./build-image.sh
 
       - name: Push image
         run: docker push "${IMAGE_REPOSITORY}:${RELEASE_VERSION}"

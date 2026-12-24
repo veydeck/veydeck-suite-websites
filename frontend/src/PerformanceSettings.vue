@@ -1,14 +1,36 @@
 <script setup lang="ts">
 /** 全局性能配置编辑器，只展示已确认生效的服务端事实。 */
 import { onMounted, ref } from "vue";
-import { VeyAlert, VeyButton, VeyInput, VeySwitch } from "@veydeck/vue";
+import { VeyModal, VeyButton, VeyInput, VeySwitch } from "@veydeck/vue";
 import { api } from "./api";
-import { t, errorMessage, LocalizedError } from "./i18n";
+import { notify } from "./feedback";
+import { t } from "./i18n";
 import type { Performance } from "./types";
 const value = ref<Performance | null>(null);
 const busy = ref(false),
-  error = ref<unknown>(""),
-  notice = ref("");
+  confirmRefresh = ref(false),
+  invalid = ref<string>();
+let saved: Performance | undefined;
+/** 仅在读取或保存成功后更新比较基准。 */
+function apply(result: Performance) {
+  saved = { ...result };
+  value.value = result;
+  invalid.value = undefined;
+}
+/** 数字输入框可能返回字符串，按实际配置值判断是否存在修改。 */
+function requestRefresh() {
+  const draft = value.value;
+  if (
+    saved &&
+    draft &&
+    (draft.gzip !== saved.gzip ||
+      fields.some(({ key }) => String(draft[key]) !== String(saved?.[key])))
+  ) {
+    confirmRefresh.value = true;
+    return;
+  }
+  void load();
+}
 const fields = [
   {
     key: "serverNamesHashBucketSize",
@@ -55,13 +77,12 @@ const fields = [
 ] as const;
 /** 获取服务端生效值，刷新会放弃尚未保存的输入。 */
 async function load() {
+  confirmRefresh.value = false;
   busy.value = true;
-  error.value = "";
-  notice.value = "";
   try {
-    value.value = await api<Performance>("settings/performance");
+    apply(await api<Performance>("settings/performance"));
   } catch (e) {
-    error.value = e;
+    notify(e);
   } finally {
     busy.value = false;
   }
@@ -70,33 +91,30 @@ async function load() {
 async function save() {
   if (!value.value) return;
   busy.value = true;
-  error.value = "";
-  notice.value = "";
   try {
     const candidate = { ...value.value };
     for (const field of fields) {
       const raw = candidate[field.key];
       const number = Number(raw);
       if (
+        raw == null ||
         String(raw).trim() === "" ||
         !Number.isInteger(number) ||
         number < field.min ||
-        number > field.max
-      )
-        throw new LocalizedError("参数 {directive}：{hint}", {
-          directive: field.directive,
-          hint: { key: field.hint },
-        });
+        number > field.max ||
+        (field.key === "serverNamesHashBucketSize" &&
+          (number & (number - 1)) !== 0)
+      ) {
+        invalid.value = field.key;
+        document.getElementById(field.key)?.focus();
+        return;
+      }
       candidate[field.key] = number;
     }
-    value.value = await api<Performance>(
-      "settings/performance",
-      "PUT",
-      candidate,
-    );
-    notice.value = "已保存并重载";
+    apply(await api<Performance>("settings/performance", "PUT", candidate));
+    notify("已保存并重载", "success");
   } catch (e) {
-    error.value = e;
+    notify(e);
   } finally {
     busy.value = false;
   }
@@ -107,7 +125,12 @@ onMounted(load);
   <div class="editor" data-ui="performance-settings" :aria-busy="busy">
     <div class="section-toolbar">
       <h2 class="page-title">{{ t("性能") }}</h2>
-      <VeyButton :disabled="busy" @click="load">{{ t("刷新") }}</VeyButton>
+      <VeyButton
+        :disabled="busy"
+        data-ui="refresh-performance"
+        @click="requestRefresh"
+        >{{ t(value || busy ? "刷新" : "重试") }}</VeyButton
+      >
     </div>
     <p class="muted">
       {{
@@ -116,20 +139,40 @@ onMounted(load);
         )
       }}
     </p>
-    <VeyAlert v-if="error" type="error" :description="errorMessage(error)" />
-    <VeyAlert v-if="notice" type="success" :description="t(notice)" />
+    <div v-if="busy && !value" class="region-state" role="status">
+      {{ t("加载中…") }}
+    </div>
+    <VeyModal
+      :visible="confirmRefresh"
+      :title="t('放弃未保存的修改？')"
+      :message="t('刷新将替换当前输入。')"
+      :cancel-text="t('取消')"
+      :confirm-text="t('放弃并刷新')"
+      type="warning"
+      @cancel="confirmRefresh = false"
+      @confirm="load"
+    />
     <template v-if="value">
       <div class="grid">
         <label v-for="field in fields" :key="field.key"
           >{{ field.directive
           }}<VeyInput
             v-model="value[field.key]"
+            :id="field.key"
+            :invalid="invalid === field.key"
+            :aria-describedby="field.key + '-hint'"
+            @update:model-value="invalid === field.key && (invalid = undefined)"
             type="number"
             :min="field.min"
             :max="field.max"
             :disabled="busy"
             :data-ui="`performance-${field.key}`"
-          /><small class="muted">{{ t(field.hint) }}</small></label
+          /><small
+            :id="field.key + '-hint'"
+            :class="invalid === field.key ? 'field-error' : 'muted'"
+            :role="invalid === field.key ? 'alert' : undefined"
+            >{{ t(field.hint) }}</small
+          ></label
         >
         <label
           >gzip<VeySwitch

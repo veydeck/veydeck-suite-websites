@@ -36,7 +36,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await table.getByRole('button',{name:'下一页',exact:true}).click();await expect(pager).toHaveAttribute('data-page','2');
   assert.notEqual(await table.locator('tbody tr').first().textContent(),first);
   const last=Number(await pager.getAttribute('data-total-pages'));
-  await table.getByRole('button',{name:`Page ${last}`,exact:true}).click();await expect(pager).toHaveAttribute('data-page',String(last));
+  await table.getByRole('button',{name:`第 ${last} 页`,exact:true}).click();await expect(pager).toHaveAttribute('data-page',String(last));
   await expect(table.getByRole('button',{name:'下一页',exact:true})).toBeDisabled();
   await checkFits(table);
   await page.setViewportSize({width:1280,height:900});await expect(async()=>assert.ok(Number(await pager.getAttribute('data-page-size'))>size)).toPass();

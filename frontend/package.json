@@ -1,6 +1,5 @@
 {
   "name": "@veydeck/websites-frontend",
-  "version": "0.1.0-alpha.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,9 +14,9 @@
   },
   "dependencies": {
     "@veydeck/icons": "0.1.0",
-    "@veydeck/suite-sdk": "0.1.0",
-    "@veydeck/tokens": "0.1.0",
-    "@veydeck/vue": "0.1.0",
+    "@veydeck/suite-sdk": "0.2.0-beta.1",
+    "@veydeck/tokens": "0.2.0-beta.1",
+    "@veydeck/vue": "0.2.0-beta.1",
     "vue": "^3.5.33"
   },
   "devDependencies": {
