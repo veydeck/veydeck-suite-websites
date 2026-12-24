@@ -12,6 +12,63 @@ use std::{
     time::Duration,
 };
 
+/// 接管保留数据时实例目录会改名。即使当前版本是未入库的初始配置，
+/// 也要在管理服务就绪前按新目录重新生成日志、控制套接字和站点路径。
+pub fn restore_active_config(app: &App) -> Result<()> {
+    let link = app.instance.join("current");
+    let active = match std::fs::read_link(&link) {
+        Ok(target) => {
+            let id = target
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|id| {
+                    uuid::Uuid::parse_str(id).is_ok() && target == Path::new("releases").join(id)
+                })
+                .ok_or_else(|| {
+                    Error::bad(
+                        "CONFIGURATION_ID_INVALID",
+                        "当前配置链接无效，请检查保留数据",
+                    )
+                })?;
+            Some(id.to_owned())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let db = app.db()?;
+    let releases = db.releases()?;
+    if let Some(release) = releases
+        .iter()
+        .find(|r| Some(&r.id) == active.as_ref() && r.status == "applied")
+    {
+        render(app, &release.id, &release.sites, &release.performance)?;
+        return Ok(());
+    }
+
+    // 首次成功发布前允许存在失败记录，但不能用空配置掩盖丢失的发布快照。
+    if !db.sites()?.is_empty()
+        || releases.iter().any(|r| r.status == "applied")
+        || (active.is_some()
+            && std::fs::read_dir(link.join("conf.d"))?
+                .next()
+                .transpose()?
+                .is_some())
+    {
+        return Err(Error::bad(
+            "ACTIVE_RELEASE_MISSING",
+            "当前配置与网站发布记录不匹配，已停止启动以保护现有数据",
+        ));
+    }
+    let id = active
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+    render(app, &id, &[], &db.performance()?)?;
+    if active.is_none() {
+        activate(&app.instance, &id)?;
+    }
+    Ok(())
+}
+
 /// 校验监听冲突与运行目录后生成完整配置版本。
 pub fn render(
     app: &App,
@@ -269,4 +326,117 @@ pub async fn confirm(app: &App, id: &str) -> Result<()> {
         "ENGINE_CONFIRMATION_TIMEOUT",
         "引擎未确认加载新配置",
     ))
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use crate::store::{Release, Store};
+    use std::{
+        fs,
+        sync::{Arc, Mutex},
+    };
+
+    /// 在模拟接管前后重新打开同一份数据库，避免测试依赖旧进程的内存状态。
+    fn open(root: &Path, id: &str) -> App {
+        let instance = root.join("instances").join(id);
+        fs::create_dir_all(instance.join("state")).unwrap();
+        let store = Store::open(&instance.join("state/websites.db")).unwrap();
+        App {
+            root: root.into(),
+            instance,
+            store: Mutex::new(store),
+            runtime: None,
+            publish_lock: Arc::new(tokio::sync::Mutex::new(())),
+            file_lock: Mutex::new(()),
+        }
+    }
+
+    /// 模拟卸载保留数据、重新安装后 Agent 将旧实例目录迁给新实例。
+    fn adopt(app: App) -> App {
+        let old = app.instance.clone();
+        let root = app.root.clone();
+        drop(app);
+        fs::rename(old, root.join("instances/new")).unwrap();
+        let app = open(&root, "new");
+        restore_active_config(&app).unwrap();
+        app
+    }
+
+    /// 没有发布历史的初始空配置也要重建所有绝对路径，并允许重复启动。
+    #[test]
+    fn adopt_initial_config() {
+        let root = tempfile::tempdir().unwrap();
+        let app = open(root.path(), "old");
+        restore_active_config(&app).unwrap();
+        let id = current(&app.instance).unwrap();
+        let app = adopt(app);
+        restore_active_config(&app).unwrap();
+        let config = fs::read_to_string(app.instance.join("current/nginx.conf")).unwrap();
+        assert_eq!(current(&app.instance), Some(id.clone()));
+        assert!(!config.contains("/instances/old/"));
+        for path in [
+            "logs/nginx/error.log",
+            "logs/engine.sock",
+            &format!("releases/{id}/conf.d/*.conf"),
+        ] {
+            assert!(config.contains(&format!("/instances/new/{path}")));
+        }
+        assert!(app.db().unwrap().releases().unwrap().is_empty());
+    }
+
+    /// 已发布站点按生效快照恢复，保留文件、证书引用与原发布历史。
+    #[test]
+    fn adopt_published_site() {
+        let root = tempfile::tempdir().unwrap();
+        let app = open(root.path(), "old");
+        let cert = uuid::Uuid::now_v7().to_string();
+        let dir = app.instance.join("certificates").join(&cert);
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["certificate.pem", "key.pem"] {
+            fs::write(dir.join(name), "fixture").unwrap();
+        }
+        let site: Site = serde_json::from_value(json!({
+            "id":uuid::Uuid::now_v7().to_string(), "revision":1, "name":"测试", "directory":"example.com",
+            "domains":["example.com"], "enabled":true, "port":443, "kind":"static", "runDir":".",
+            "spa":false, "upstream":"", "certificateId":cert, "advanced":""
+        })).unwrap();
+        let site_root = app.site_root(&site);
+        files::initialize(&site_root).unwrap();
+        fs::write(site_root.join("index.html"), "保留内容").unwrap();
+        let release = Release {
+            id: uuid::Uuid::now_v7().to_string(),
+            status: "applied".into(),
+            error: None,
+            sites: vec![site],
+            performance: Default::default(),
+            previous: None,
+            created_at: String::new(),
+        };
+        app.db().unwrap().commit(&release).unwrap();
+        render(&app, &release.id, &release.sites, &release.performance).unwrap();
+        activate(&app.instance, &release.id).unwrap();
+        let app = adopt(app);
+        let config =
+            fs::read_to_string(app.instance.join("current/conf.d/example.com.conf")).unwrap();
+        assert!(!config.contains("/instances/old/"));
+        assert!(config.contains(&format!("/instances/new/certificates/{cert}/key.pem")));
+        assert!(config.contains("/instances/new/logs/sites/example.com/"));
+        assert_eq!(
+            fs::read_to_string(site_root.join("index.html")).unwrap(),
+            "保留内容"
+        );
+        assert_eq!(app.db().unwrap().releases().unwrap().len(), 1);
+        assert_eq!(current(&app.instance), Some(release.id));
+        app.db()
+            .unwrap()
+            .0
+            .execute("DELETE FROM releases", [])
+            .unwrap();
+        assert!(restore_active_config(&app).is_err());
+        assert_eq!(
+            fs::read_to_string(app.instance.join("current/conf.d/example.com.conf")).unwrap(),
+            config
+        );
+    }
 }

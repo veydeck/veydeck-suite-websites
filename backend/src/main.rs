@@ -79,16 +79,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     certificates::refresh_metadata(&app)?;
     local_ca::initialize(&app)?;
     let startup_guard = app.publish_lock.lock().await;
-    if let Some(active) = engine::current(&app.instance)
-        && let Some(release) = app.db()?.releases()?.iter().find(|r| r.id == active)
-    {
-        engine::render(&app, &active, &release.sites, &release.performance)?;
-    }
-    if engine::current(&app.instance).is_none() {
-        let id = uuid::Uuid::now_v7().to_string();
-        engine::render(&app, &id, &[], &app.db()?.performance()?)?;
-        engine::activate(&app.instance, &id)?;
-    }
+    engine::restore_active_config(&app)?;
     // 管理容器重启时引擎可能仍运行，恢复文件引用后同步真实 worker。
     if app.runtime.is_some() && engine::control(&app, "status", None).await.is_ok() {
         engine::control(&app, "reload", None).await?;
