@@ -670,6 +670,7 @@ onBeforeUnmount(() => {
     </main>
   </div>
   <VeyDialog
+    data-ui="site-dialog"
     :visible="!!editing"
     :title="
       editing?.id
@@ -677,7 +678,7 @@ onBeforeUnmount(() => {
         : t('新建网站')
     "
     width="900px"
-    :close-on-click-overlay="!busy"
+    :close-on-click-overlay="!!editing?.id && !busy"
     @close="!busy && (editing = null)"
   >
     <div v-if="editing" class="editor" data-ui="site-editor">

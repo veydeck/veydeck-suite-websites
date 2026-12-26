@@ -28,12 +28,27 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
  await expect(standalone.locator('[data-ui=workspace-menu]').getByRole('button',{name:'Settings',exact:true})).toHaveCount(0);
  await expect(standalone.locator('[data-ui=workspace-menu]').getByRole('button',{name:'Website list',exact:true})).toBeVisible();await standalone.close();
  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.route('http://host.test/',route=>route.fulfill({contentType:'text/html',body:`<iframe src="http://suite.test/" style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe><script>
- window.currentLocale='zh-CN';window.messages=[];
+ await page.route('http://suite.test/host',route=>route.fulfill({contentType:'text/html',body:`<iframe src="http://suite.test/" style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe><script>
+ window.currentLocale='zh-CN';window.notifications=[];
  window.sendLocale=()=>document.querySelector('iframe').contentWindow.postMessage({protocolVersion:1,source:'veydeck-host',type:'host:locale:update',payload:{locale:currentLocale}},'http://suite.test');
- addEventListener('message',e=>{messages.push(e.data);if(e.data.type==='suite:lifecycle:ready')sendLocale();});
+ addEventListener('message',e=>{if(e.data.type==='suite:notification:show')notifications.push(e.data.payload);if(e.data.type==='suite:lifecycle:ready'&&e.data.payload.capabilities.includes('notification'))sendLocale();});
  </script>`}));
- await page.goto('http://host.test/');const ui=page.frameLocator('iframe'),menu=ui.locator('[data-ui=workspace-menu]');
+ await page.goto('http://suite.test/host');const ui=page.frameLocator('iframe'),menu=ui.locator('[data-ui=workspace-menu]');
+ let notificationCount=0;
+ /** 按操作逐条核对主控消息，切换语言后已有通知不能再次发送。 */
+ async function expectNotification(message,type='error'){
+  notificationCount++;
+  await expect.poll(()=>page.evaluate(()=>notifications.length)).toBe(notificationCount);
+  const item=await page.evaluate(()=>notifications.at(-1));
+  assert.equal(item.type,type);
+  assert.equal(item.duration,5000);
+  const zh=await ui.locator('html').getAttribute('lang')==='zh-CN';
+  const titles=zh?{error:'网站管理 · 操作失败',success:'网站管理 · 操作成功',warning:'网站管理 · 刷新失败'}:{error:'Website Manager · Operation failed',success:'Website Manager · Operation completed',warning:'Website Manager · Refresh failed'};
+  assert.equal(item.title,titles[type]);
+  assert.ok(item.message.includes(message),item.message);
+  await expect(ui.locator('.vl-toast-item')).toHaveCount(0);
+  return item;
+ }
  async function language(value){await page.evaluate(locale=>{window.currentLocale=locale;window.sendLocale();},value);await expect(ui.locator('html')).toHaveAttribute('lang',value);}
  async function go(name){await menu.getByRole('button',{name,exact:true}).click();}
  async function noUntranslatedText(){const text=await ui.locator('body').innerText();assert.ok(!/\p{Script=Han}/u.test(text),text);}
@@ -48,22 +63,24 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
  await ui.getByLabel('Name',{exact:true}).fill('Pending site');await ui.locator('[data-ui=site-domains]').fill('pending.example');await ui.getByLabel('Port',{exact:true}).fill('8443');
  await language('zh-CN');await expect(ui.getByLabel('名称',{exact:true})).toHaveValue('Pending site');await expect(ui.locator('[data-ui=site-domains]')).toHaveValue('pending.example');
  await language('en-US');await ui.locator('[data-ui=save-site]').click();
- await expect(ui.locator('.vl-toast-container')).toContainText('The domain pending.example is already bound on port 8443.');
- await expect(ui.locator('.vl-toast-container')).toContainText('/data/sites/pending.example/index');await noUntranslatedText();
- await language('zh-CN');await expect(ui.locator('.vl-toast-container')).toContainText('端口 8443 上的域名 pending.example 已绑定网站');
+ const failure=await expectNotification('The domain pending.example is already bound on port 8443.');
+ assert.ok(failure.message.includes('/data/sites/pending.example/index'));await noUntranslatedText();
+ await language('zh-CN');
+ await ui.locator('[data-ui=save-site]').click();
+ await expectNotification('端口 8443 上的域名 pending.example 已绑定网站');
  await language('en-US');await ui.getByRole('button',{name:'Close',exact:true}).last().click();
  await go('Certificate list');await expect(ui.locator('[data-ui=certificates-table]')).toContainText('Valid');await noUntranslatedText();
  await ui.locator('[data-ui=certificates-table]').getByRole('button',{name:'Details',exact:true}).click();
  await expect(ui.locator('[data-ui=certificate-detail]')).toContainText('SHA-256 fingerprint');await noUntranslatedText();await ui.getByRole('button',{name:'Close',exact:true}).last().click();
  await go('Self-signed certificates');await noUntranslatedText();
- await ui.locator('[data-ui=authorities-table]').getByRole('button',{name:'Download',exact:true}).click();await expect(ui.locator('.vl-toast-container')).toContainText('Request failed (HTTP 400).');
- await ui.locator('[data-ui=authorities-table]').getByRole('button',{name:'Download',exact:true}).click();await expect(ui.locator('.vl-toast-container')).toContainText('The session has expired. Reopen the suite.');
+ await ui.locator('[data-ui=authorities-table]').getByRole('button',{name:'Download',exact:true}).click();await expectNotification('Request failed (HTTP 400).');
+ await ui.locator('[data-ui=authorities-table]').getByRole('button',{name:'Download',exact:true}).click();await expectNotification('The session has expired. Reopen the suite.');
  await ui.getByRole('button',{name:'Create root certificate',exact:true}).click();await ui.getByLabel('Root certificate name',{exact:true}).fill('Pending root');
  await language('zh-CN');await expect(ui.getByLabel('根证书名称',{exact:true})).toHaveValue('Pending root');await language('en-US');await noUntranslatedText();await ui.getByRole('button',{name:'Cancel',exact:true}).last().click();
  await ui.locator('[data-ui=authorities-table]').getByRole('button',{name:'Issue certificate',exact:true}).click();await noUntranslatedText();await ui.getByRole('button',{name:'Cancel',exact:true}).last().click();
  await go('Upload certificate');await noUntranslatedText();await ui.getByLabel('Certificate PEM',{exact:true}).fill('pending certificate');await ui.getByLabel('Private key PEM',{exact:true}).fill('pending key');
- await ui.locator('[data-ui=certificate-upload]').getByRole('button',{name:'Upload certificate',exact:true}).click();await expect(ui.locator('.vl-toast-container')).toContainText('The certificate and private key do not match.');
- await language('zh-CN');await expect(ui.getByLabel('私钥 PEM',{exact:true})).toHaveValue('pending key');await expect(ui.locator('.vl-toast-container')).toContainText('证书和私钥不匹配');await language('en-US');
+ await ui.locator('[data-ui=certificate-upload]').getByRole('button',{name:'Upload certificate',exact:true}).click();await expectNotification('The certificate and private key do not match.');
+ await language('zh-CN');await expect(ui.getByLabel('私钥 PEM',{exact:true})).toHaveValue('pending key');await ui.locator('[data-ui=certificate-upload]').getByRole('button',{name:'上传证书',exact:true}).click();await expectNotification('证书和私钥不匹配');await language('en-US');
  await go('Performance');const panel=ui.locator('[data-ui=performance-settings]'),level=panel.locator('[data-ui=performance-gzipCompLevel] input, input[data-ui=performance-gzipCompLevel]');
  await level.fill('8');
  await panel.locator('[data-ui=refresh-performance]').click();
@@ -73,10 +90,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
  await ui.getByRole('alertdialog').getByRole('button',{name:'Discard and refresh',exact:true}).click();
  await expect(level).toHaveValue('1');
  await level.fill('10');await panel.getByRole('button',{name:'Save and reload',exact:true}).click();await expect(level).toHaveAttribute('aria-invalid','true');await expect(panel).toContainText('higher levels use more CPU');await noUntranslatedText();
- await language('zh-CN');await expect(panel).toContainText('压缩级别');await expect(level).toHaveValue('10');await language('en-US');await level.fill('3');await panel.getByRole('button',{name:'Save and reload',exact:true}).click();await expect(ui.locator('.vl-toast-container')).toContainText('Saved and reloaded');await language('zh-CN');await expect(ui.locator('.vl-toast-container')).toContainText('已保存并重载');await language('en-US');
+ await language('zh-CN');await expect(panel).toContainText('压缩级别');await expect(level).toHaveValue('10');await language('en-US');await level.fill('3');await panel.getByRole('button',{name:'Save and reload',exact:true}).click();await expectNotification('Saved and reloaded','success');
+ await language('zh-CN');await level.fill('4');await panel.getByRole('button',{name:'保存并重载',exact:true}).click();await expectNotification('已保存并重载','success');await language('en-US');
  await go('Logs');await expect(ui.locator('[data-ui=log-text]')).toContainText('原始 Nginx 诊断');
  await ui.locator('[data-ui=engine-log-kind]').click();await ui.getByRole('option',{name:'Unmatched website access log',exact:true}).click();await expect(ui.locator('[data-ui=log-table]')).toContainText('GET /original-path');await noUntranslatedText();
- await go('Backup');await noUntranslatedText();await ui.getByRole('button',{name:'Download backup',exact:true}).click();await expect(ui.locator('.vl-toast-container')).toContainText('Wait for the configuration change to finish before backing up.');await language('zh-CN');await expect(ui.locator('.vl-toast-container')).toContainText('发布过程中不能备份');await language('en-US');
+ await go('Backup');await noUntranslatedText();await ui.getByRole('button',{name:'Download backup',exact:true}).click();await expectNotification('Wait for the configuration change to finish before backing up.');await language('zh-CN');await ui.getByRole('button',{name:'下载备份',exact:true}).click();await expectNotification('发布过程中不能备份');await language('en-US');
+ // 保存生效后的刷新失败只发送一条警告，避免误导用户再次保存。
+ await go('Website list');
+ await page.route('http://suite.test/api/sites/*',r=>r.fulfill({json:r.request().postDataJSON()}),{times:1});
+ await page.route('http://suite.test/api/state',r=>r.fulfill({status:503,json:{}}),{times:1});
+ await ui.locator('[data-ui=edit-site]').first().click();
+ await ui.locator('[data-ui=save-site]').click();
+ await expectNotification('Changes applied. The list could not be refreshed.','warning');
+ await ui.getByRole('button',{name:'Close',exact:true}).last().click();
  // 英文按钮比中文长，确认表格中的操作没有被单元格裁剪。
  for(const [label,id]of [['Website list','sites-table'],['Certificate list','certificates-table'],['Self-signed certificates','authorities-table']]){
   await go(label);const list=ui.locator(`[data-ui=${id}]`);await expect(list.locator('[data-ui=table-actions]').first()).toBeVisible();
@@ -85,5 +111,5 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
  }
  await page.setViewportSize({width:480,height:760});assert.equal(await ui.locator('html').evaluate(el=>el.scrollWidth<=innerWidth),true);
  await language('zh-CN');await expect(menu.getByRole('button',{name:'自签证书',exact:true})).toHaveAttribute('aria-current','page');await language('en-US');
- assert.deepEqual(errors,[]);console.log('PASS: SDK 浏览器/主控语言、全页英文、实时切换、输入/页码/错误/成功提示保留、日期、原始日志、英文布局与窄窗口');
+ assert.equal(await page.evaluate(()=>notifications.length),notificationCount);assert.deepEqual(errors,[]);console.log('PASS: SDK 浏览器/主控语言、全页英文、实时切换、输入与页码保留、主控通知类型与去重、日期、原始日志、英文布局与窄窗口');
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exit(1)});

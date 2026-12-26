@@ -5,6 +5,7 @@ import { locale, t } from "./i18n";
 export { locale, t } from "./i18n";
 export const bridge = createSuiteBridge({
   capabilities: ["theme", "locale", "notification", "window", "navigation"],
+  targetOrigin: window.location.origin,
   supportedLocales: ["zh-CN", "en-US"],
   defaultLocale: "zh-CN",
 });

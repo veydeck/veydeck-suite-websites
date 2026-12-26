@@ -47,6 +47,10 @@
     "zh-CN": "发布 ID 无效",
     "en-US": "Invalid configuration ID."
   },
+  "ACTIVE_RELEASE_MISSING": {
+    "zh-CN": "当前配置与网站发布记录不匹配，已停止启动以保护现有数据",
+    "en-US": "The current configuration does not match the website deployment records. Startup stopped to protect existing data."
+  },
   "BACKUP_CONFIGURATION_BUSY": {
     "zh-CN": "发布过程中不能备份",
     "en-US": "Wait for the configuration change to finish before backing up."

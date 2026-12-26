@@ -86,12 +86,30 @@ async function check(browser, width, height, colorScheme) {
   await page.keyboard.press("Escape");
   await expect(table).toHaveJSProperty("clientHeight", heightBefore);
 
+  // 从遮罩边缘实际点击，确保新建保留草稿、已有站点仍能按原方式关闭。
+  const overlay = ui("site-dialog");
+  const name = page.getByLabel("名称", { exact: true });
+  await ui("create-site").click();
+  await name.fill("未提交的网站");
+  await ui("site-domains").fill("pending.example");
+  await overlay.click({ position: { x: 4, y: 4 } });
+  await expect(name).toHaveValue("未提交的网站");
+  await expect(ui("site-domains")).toHaveValue("pending.example");
+  await overlay.getByRole("button", { name: "关闭", exact: true }).last().click();
+  await expect(overlay).toBeHidden();
+  await expect(ui("create-site")).toBeFocused();
+  await ui("create-site").click();
+  await overlay.locator(".vl-dialog-close-btn").click();
+  await expect(overlay).toBeHidden();
+  await ui("edit-site").click();
+  await overlay.click({ position: { x: 4, y: 4 } });
+  await expect(overlay).toBeHidden();
+
   await ui("edit-site").click();
   await ui("site-domains").fill("");
   await ui("save-site").click();
   await expect(ui("site-domains")).toBeFocused();
   await ui("site-domains").fill("demo.example");
-  const name = page.getByLabel("名称", { exact: true });
   await name.fill("保存的名称");
   await ui("save-site").click();
   await expect(toast).toContainText("操作已生效");
@@ -121,10 +139,12 @@ async function check(browser, width, height, colorScheme) {
 (async () => {
   const browser = await chromium.launch();
   try {
-    await check(browser, 960, 610, "dark");
-    await check(browser, 1280, 770, "light");
+    for (const theme of ["light", "dark"]) {
+      await check(browser, 960, 610, theme);
+      await check(browser, 1280, 770, theme);
+    }
     console.log(
-      "PASS: 首次重试、弹窗隔离、保存后刷新失败、长文本和日志滚动位置",
+      "PASS: 首次重试、新建网站防误关、弹窗隔离、保存后刷新失败、长文本和日志滚动位置",
     );
   } finally {
     await browser.close();

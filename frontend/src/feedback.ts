@@ -1,6 +1,7 @@
-/** 在当前套件窗口统一显示操作反馈，语言变化时重新翻译原始消息。 */
+/** 由主控统一展示操作反馈，独立打开时保留可随语言切换的本地通知。 */
 import { computed, shallowRef } from "vue";
 import type { ToastItem } from "@veydeck/vue";
+import { bridge } from "./bridge";
 import { errorMessage, t } from "./i18n";
 
 const current = shallowRef<{
@@ -11,20 +12,23 @@ const current = shallowRef<{
 let sequence = 0;
 let timer: number | undefined;
 
+const notificationDuration = 5000;
+
+/** 写入已生效后的刷新警告需要与提交失败明确区分。 */
+function notificationTitle(type: ToastItem["type"]) {
+  if (type === "success") return t("操作成功");
+  if (type === "warning") return t("刷新失败");
+  return t("操作失败");
+}
+
 export const toasts = computed<ToastItem[]>(() => {
   const item = current.value;
   if (!item) return [];
-  const title =
-    item.type === "success"
-      ? "操作成功"
-      : item.type === "warning"
-        ? "刷新失败"
-        : "操作失败";
   return [
     {
       id: item.id,
       type: item.type,
-      title: t(title),
+      title: notificationTitle(item.type),
       message: errorMessage(item.value),
     },
   ];
@@ -37,12 +41,21 @@ export function closeToast(id?: string) {
   current.value = undefined;
 }
 
-/** 同一窗口展示最近一次操作的结果，避免重复通知遮挡操作。 */
+/** 通知发往主控后不再创建本地 Toast 和定时器。 */
 export function notify(value: unknown, type: ToastItem["type"] = "error") {
   closeToast();
+  if (
+    bridge.notify({
+      type,
+      title: `${t("网站管理")} · ${notificationTitle(type)}`,
+      message: errorMessage(value),
+      duration: notificationDuration,
+    })
+  )
+    return;
   const id = String(++sequence);
   current.value = { id, type, value };
-  timer = window.setTimeout(() => closeToast(id), 5000);
+  timer = window.setTimeout(() => closeToast(id), notificationDuration);
 }
 
 /** 写入已成功时，后续读取失败只提示刷新，不引导用户重复提交。 */
