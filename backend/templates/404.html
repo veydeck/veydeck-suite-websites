@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>404 · 页面未找到</title>
+    <style>
+      :root {
+        --background: #f8fafc;
+        --title: #172334;
+        --text: #526277;
+        --accent: #2459c4;
+        --hover: #1948a9;
+        --fill: #e4edff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --background: #101820;
+          --title: #f1f6fb;
+          --text: #b1bfce;
+          --accent: #94baff;
+          --hover: #b7d1ff;
+          --fill: #1c3255;
+        }
+      }
+      body {
+        min-height: 100vh;
+        min-height: 100svh;
+        margin: 0;
+        display: grid;
+        place-items: center;
+        background: var(--background);
+        color: var(--title);
+        font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+        text-align: center;
+      }
+      main { padding: 2rem 1.25rem; }
+      .code {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: .04em;
+        color: var(--accent);
+        font: 700 clamp(5rem, 14vw, 7.5rem)/1 system-ui, sans-serif;
+      }
+      .code svg { width: .78em; height: .78em; }
+      h1 { margin: 1.5rem 0 0; font-size: clamp(1.75rem, 4vw, 2.25rem); line-height: 1.35; }
+      p { margin: .75rem 0 0; color: var(--text); line-height: 1.75; }
+      a {
+        display: inline-flex;
+        align-items: center;
+        gap: .5rem;
+        margin-top: 1.75rem;
+        padding: .625rem 1.25rem;
+        border-radius: .5rem;
+        background: var(--accent);
+        color: var(--background);
+        font-weight: 600;
+        line-height: 1.5;
+        text-decoration: none;
+      }
+      a:hover { background: var(--hover); }
+      a:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+    </style>
+  </head>
+  <body>
+    <main data-page="not-found">
+      <div class="code" role="img" aria-label="404">4<svg viewBox="0 0 96 96" fill="none" aria-hidden="true">
+          <circle cx="48" cy="48" r="43" fill="var(--fill)" stroke="currentColor" stroke-width="8"/>
+          <path d="M48 12v5m0 62v5M12 48h5m62 0h5" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+          <path d="m69 27-12 30-30 12 12-30z" fill="currentColor"/>
+          <circle cx="48" cy="48" r="5" fill="var(--background)"/>
+        </svg>4</div>
+      <h1>页面未找到</h1>
+      <p>您访问的页面不存在或已被移除。</p>
+      <a href="/">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 12H4m7-7-7 7 7 7"/>
+        </svg>
+        返回首页
+      </a>
+    </main>
+  </body>
+</html>

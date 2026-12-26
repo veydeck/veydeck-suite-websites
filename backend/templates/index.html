@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>网站部署成功</title>
+    <style>
+      :root {
+        --background: #f8fafc;
+        --title: #172334;
+        --text: #526277;
+        --accent: #087e59;
+        --ring: #b4e6d4;
+        --fill: #e2f7ee;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --background: #101820;
+          --title: #f1f6fb;
+          --text: #b1bfce;
+          --accent: #54dfae;
+          --ring: #225649;
+          --fill: #143830;
+        }
+      }
+      body {
+        min-height: 100vh;
+        min-height: 100svh;
+        margin: 0;
+        display: grid;
+        place-items: center;
+        background: var(--background);
+        color: var(--title);
+        font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+        text-align: center;
+      }
+      main { padding: 2rem 1.25rem; }
+      svg { display: block; margin: 0 auto; color: var(--accent); }
+      h1 { margin: 1.5rem 0 0; font-size: clamp(1.75rem, 4vw, 2.25rem); line-height: 1.35; }
+      p { margin: .75rem 0 0; color: var(--text); line-height: 1.75; }
+    </style>
+  </head>
+  <body>
+    <main data-page="deployment-success">
+      <svg width="128" height="96" viewBox="0 0 128 96" fill="none" aria-hidden="true">
+        <circle cx="64" cy="48" r="46" fill="var(--fill)" stroke="var(--ring)"/>
+        <circle cx="64" cy="48" r="33" fill="currentColor"/>
+        <path d="m49 48 10 10 21-22" stroke="var(--background)" stroke-width="6"
+              stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M8 29h8m-4-4v8m98 32h8m-4-4v8" stroke="currentColor"
+              stroke-width="2.5" stroke-linecap="round"/>
+        <circle cx="109" cy="15" r="3" fill="currentColor"/>
+        <circle cx="21" cy="82" r="3" fill="var(--ring)"/>
+      </svg>
+      <h1>网站部署成功</h1>
+      <p>您的网站已成功部署并可以正常访问。</p>
+    </main>
+  </body>
+</html>

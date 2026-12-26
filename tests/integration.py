@@ -1,16 +1,14 @@
-#!/usr/bin/env python3
 """真实 Nginx 容器集成验证；用受限 UDS 桩模拟 Agent 的固定操作传输。"""
+import base64
 import contextlib
-import http.server
+import hashlib
 import http.client
+import http.server
 import json
 import os
-from pathlib import Path
 import socket
 import socketserver
 import ssl
-import base64
-import hashlib
 import subprocess
 import tempfile
 import threading
@@ -18,6 +16,8 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -29,7 +29,7 @@ def port():
 
 
 def execute(args, **kwargs):
-    result = subprocess.run(args, capture_output=True, text=True, **kwargs)
+    result = subprocess.run(args, capture_output=True, text=True, check=False, **kwargs)
     if result.returncode:
         raise RuntimeError(f'{args}: {result.stdout} {result.stderr}')
     return result.stdout
@@ -57,7 +57,13 @@ def main():
         prefix = root / 'instances' / instance
         (root / 'token').write_text(runtime_token)
         (root / 'entry-token').write_text(entry_token)
-        (root / 'runtime.json').write_text(json.dumps({'schemaVersion': 1, 'platformVersion': '0.1.0-alpha.1', 'suiteId': 'veydeck.websites', 'instanceId': instance, 'endpoint': {'kind': 'unix', 'socketPath': str(root/'agent.sock'), 'baseUrl': 'http://localhost'}, 'credential': {'tokenPath': str(root/'token')}, 'capabilities': ['services.control', 'operation-logs.write']}))
+        (root / 'runtime.json').write_text(json.dumps({'schemaVersion': 1, 'platformVersion': '0.1.0-alpha.1', 'suiteId': 'veydeck.websites', 'instanceId': instance, 'endpoint': {'kind': 'unix', 'socketPath': str(root/'agent.sock'), 'baseUrl': 'http://local'}, 'credential': {'tokenPath': str(root/'token')}, 'capabilities': ['services.control', 'operation-logs.write']}))
+
+        def active_workers() -> set[str]:
+            """仅统计仍接受新连接的 Nginx 工作进程。"""
+            processes = execute(['docker', 'top', container, '-eo', 'pid,args'])
+            return {line.split()[0] for line in processes.splitlines()
+                    if line.rstrip().endswith('nginx: worker process')}
 
         failures = {'reload': False}
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -81,10 +87,17 @@ def main():
                             args = ['-s', action, '-c', str(prefix/'current/nginx.conf')]
                         else:
                             raise ValueError('unsupported action')
+                        previous = active_workers() if action == 'reload' else set()
                         result = {'output': execute(['docker', 'exec', container, '/usr/sbin/nginx', *args])}
+                        # 重载信号返回后旧进程仍可能接收请求，避免页面断言读到旧站点。
+                        deadline = time.monotonic() + 5
+                        while previous and previous.intersection(active_workers()):
+                            if time.monotonic() >= deadline:
+                                raise TimeoutError('Nginx 旧进程仍在接收请求')
+                            time.sleep(.05)
                     self.send_response(200)
                     output = {'success': True, 'data': result}
-                except Exception as error:
+                except (OSError, RuntimeError, ValueError, KeyError) as error:
                     self.send_response(400)
                     output = {'error': str(error) + ' ' + getattr(error,'stderr','')}
                 data = json.dumps(output).encode()
@@ -93,7 +106,7 @@ def main():
                 self.end_headers()
                 with contextlib.suppress(BrokenPipeError): self.wfile.write(data)
 
-            def log_message(self, *_):
+            def log_message(self, format: str, *args: object) -> None:
                 pass
 
         class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -105,7 +118,8 @@ def main():
         log = (root/'manager.log').open('w')
         process = subprocess.Popen([str(REPO/'target/debug/veydeck-website-manager')], cwd=REPO, env=env, stdout=log, stderr=log)
 
-        def api(path, method='GET', data=None, expected=200):
+        def api(path, method='GET', data=None, expected=200) -> Any:
+            """按接口契约返回任意 JSON 值、证书文本或空响应。"""
             headers = {'x-veydeck-entry-token': entry_token}
             if isinstance(data, bytes):
                 body = data
@@ -166,8 +180,10 @@ def main():
             sid = site['id']
             directory = root/'sites/test.example/index'
             assert (directory/'index.html').exists() and (directory/'404.html').exists()
-            assert '网站已就绪' in visit()
-            visit('/missing',404)
+            home = visit()
+            assert '<h1>网站部署成功</h1>' in home and '上传' not in home
+            missing = visit('/missing/page', 404)
+            assert '<h1>页面未找到</h1>' in missing and '<a href="/">' in missing
             (directory/'index.html').write_text('custom')
             assert visit() == 'custom'
             (directory/'dist').mkdir(); (directory/'dist/index.html').write_text('dist version')
@@ -200,7 +216,7 @@ def main():
                 with urllib.request.urlopen(req) as response: assert response.read()==b'dist version'
                 fallback['kind']='static';fallback=api('sites/'+fallback['id'],'PUT',fallback)
                 req=urllib.request.Request(f'http://127.0.0.1:{listener_port}/',headers={'Host':'unconfigured.local'})
-                with urllib.request.urlopen(req) as response: assert '网站已就绪'.encode() in response.read()
+                with urllib.request.urlopen(req) as response: assert '网站部署成功'.encode() in response.read()
                 catchalls.append(fallback)
             for fallback in catchalls:api('sites/'+fallback['id']+'?deleteFiles=true','DELETE',expected=204)
             # IPv6 默认关闭；同端口各站点开关互不影响。
@@ -214,7 +230,7 @@ def main():
                 finally: connection.close()
             assert site['ipv6Enabled'] is False
             shared=api('sites','POST',{**site,'directory':'ipv6_shared','domains':['ipv6.example'],'ipv6Enabled':True})
-            assert '网站已就绪'.encode() in visit6('ipv6.example')
+            assert '网站部署成功'.encode() in visit6('ipv6.example')
             try:visit6()
             except http.client.RemoteDisconnected:pass
             else:raise AssertionError('IPv4-only site exposed via shared IPv6 socket')
@@ -222,9 +238,9 @@ def main():
             assert visit6()==b'dist version'
             # fallback + 命名 vhost 共享 IPv6 socket，ipv6only 只能声明一次。
             shared['domains']=['0.0.0.0'];shared=api('sites/'+shared['id'],'PUT',shared)
-            assert '网站已就绪'.encode() in visit6('unmatched.local')
+            assert '网站部署成功'.encode() in visit6('unmatched.local')
             site['ipv6Enabled']=False;site=api('sites/'+sid,'PUT',site)
-            assert '网站已就绪'.encode() in visit6()
+            assert '网站部署成功'.encode() in visit6()
             assert visit()=='dist version'
             api('sites/'+shared['id']+'?deleteFiles=true','DELETE',expected=204)
             for _ in range(40):
@@ -311,8 +327,8 @@ def main():
             (root/'local-root.pem').write_text(default_pem)
             local=api('certificate-authorities/'+default_ca['id']+'/issue','POST',{'domains':['test.example','*.test.example','127.0.0.1','::1'],'algorithm':'ec256'})
             import datetime
-            start_year=datetime.datetime.fromtimestamp(local['notBefore']/1000,datetime.timezone.utc).year
-            end_year=datetime.datetime.fromtimestamp(local['notAfter']/1000,datetime.timezone.utc).year
+            start_year=datetime.datetime.fromtimestamp(local['notBefore']/1000,datetime.UTC).year
+            end_year=datetime.datetime.fromtimestamp(local['notAfter']/1000,datetime.UTC).year
             assert end_year-start_year==10
             assert local['chainLength']==2 and local['publicKey']=='EC 256 bit'
             site=api('sites/'+sid,'PUT',{**site,'certificateId':local['id']})
@@ -339,7 +355,7 @@ def main():
                         self.send_response(101);self.send_header('Upgrade','websocket');self.send_header('Connection','Upgrade');self.end_headers()
                     else:
                         self.send_response(200);self.end_headers();self.wfile.write(b'upstream response')
-                def log_message(self,*_):pass
+                def log_message(self, format: str, *args: object) -> None: pass
             upstream=http.server.ThreadingHTTPServer(('127.0.0.1',upstream_port),Upstream)
             threading.Thread(target=upstream.serve_forever,daemon=True).start()
             try:
@@ -352,14 +368,19 @@ def main():
             finally:
                 upstream.shutdown();upstream.server_close()
             # 一致性归档可读取，数据库完整且不包含运行 socket。
-            import io,tarfile,sqlite3
+            import io
+            import sqlite3
+            import tarfile
             request=urllib.request.Request(base+'backup',headers={'x-veydeck-entry-token':entry_token})
-            with urllib.request.urlopen(request,context=entry_tls) as response: archive=tarfile.open(fileobj=io.BytesIO(response.read()),mode='r:gz')
-            names=archive.getnames();db_name=f'instances/{instance}/state/websites.db'
-            ca_key_name=f'instances/{instance}/authorities/{default_ca["id"]}/key.pem'
-            assert ca_key_name in names and archive.getmember(ca_key_name).mode&0o777==0o600
-            assert db_name in names and not any(name.endswith('.sock') for name in names)
-            backup_db=root/'restored.db';backup_db.write_bytes(archive.extractfile(db_name).read())
+            with urllib.request.urlopen(request, context=entry_tls) as response, tarfile.open(fileobj=io.BytesIO(response.read()), mode='r:gz') as archive:
+                names=archive.getnames();db_name=f'instances/{instance}/state/websites.db'
+                ca_key_name=f'instances/{instance}/authorities/{default_ca["id"]}/key.pem'
+                assert ca_key_name in names and archive.getmember(ca_key_name).mode&0o777==0o600
+                assert db_name in names and not any(name.endswith('.sock') for name in names)
+                backup_db=root/'restored.db'
+                database = archive.extractfile(db_name)
+                assert database is not None
+                backup_db.write_bytes(database.read())
             with sqlite3.connect(backup_db) as connection: assert connection.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
             # 模拟配置已切换、数据库尚未提交时管理进程中断。
             current=(prefix/'current').resolve()
@@ -408,7 +429,7 @@ def main():
             if (prefix/'logs/nginx/error.log').exists(): print((prefix/'logs/nginx/error.log').read_text()[-6000:])
             with contextlib.suppress(Exception):
                 print(execute(['docker','inspect','--format','{{json .State}}',container]))
-                print(subprocess.run(['docker','logs',container],capture_output=True,text=True).stderr)
+                print(subprocess.run(['docker','logs',container],capture_output=True,text=True,check=False).stderr)
                 print((prefix/'current/nginx.conf').read_text())
             raise
         finally:
@@ -417,7 +438,7 @@ def main():
                 process.wait(timeout=5)
             if process.poll() is None:
                 process.kill()
-            subprocess.run(['docker','rm','-f',container],capture_output=True)
+            subprocess.run(['docker','rm','-f',container],capture_output=True,check=False)
             server.shutdown()
             server.server_close()
             log.close()
