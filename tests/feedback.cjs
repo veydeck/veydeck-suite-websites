@@ -15,8 +15,7 @@ async function check(browser, width, height, colorScheme) {
   page.setDefaultTimeout(4000);
   let reads = 0,
     logReads = 0;
-  const initial = Promise.withResolvers(),
-    refresh = Promise.withResolvers();
+  const initial = Promise.withResolvers();
   const site = {
     id: "example",
     name: "demo".repeat(45),
@@ -46,16 +45,12 @@ async function check(browser, width, height, colorScheme) {
       });
     }
     if (uri === "/api/logs") {
-      if (++logReads === 2) {
-        await refresh.promise;
-        return route.fulfill(failure);
-      }
-      return route.fulfill({
-        json:
-          logReads === 1
-            ? Array.from({ length: 150 }, (_, i) => "line " + i)
-            : [],
-      });
+      logReads++;
+      const limit = Number(url.searchParams.get("limit"));
+      const cursor = url.searchParams.get("cursor");
+      if (logReads === 2 || logReads === 3) return route.fulfill(failure);
+      const lines = cursor ? [`new line ${logReads}`] : Array.from({length:limit}, (_, i) => "line " + i);
+      return route.fulfill({json:{lines, cursor:String(logReads), reset: !cursor}});
     }
     if (uri.startsWith("/api/")) return route.abort();
     return route.fulfill({
@@ -118,21 +113,47 @@ async function check(browser, width, height, colorScheme) {
   await expect(table).toContainText("保存的名称");
   await expect(table).not.toContainText("未保存的草稿");
 
-  await ui("workspace-menu")
-    .getByRole("button", { name: "日志", exact: true })
-    .click();
-  await expect(ui("log-text")).toContainText("line 149");
-  const log = ui("engine-log");
-  await log.evaluate((el) => (el.scrollTop = 200));
-  await ui("refresh-logs").click();
-  await expect(log).toHaveAttribute("aria-busy", "true");
-  await expect(log).toHaveJSProperty("scrollTop", 200);
-  refresh.resolve();
+  // 用浏览器虚拟时钟验证两秒追踪、连续失败去重、阅读快照与暂停补取。
+  await page.clock.install();
+  await ui("workspace-menu").getByRole("button", { name: "Nginx 日志", exact: true }).click();
+  const output = ui("log-output");
+  const rows = output.locator('[data-slot="log-line"]');
+  await expect(rows).toHaveCount(100);
+  await expect(rows.last()).toHaveText("line 99");
+  await expect.poll(() => output.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
+  await output.evaluate(el => (el.scrollTop = 200));
+  await expect(ui("log-latest")).toBeVisible();
+  await page.clock.fastForward(2050);
   await expect(toast).toContainText("模拟读取失败");
-  await expect(log).toHaveJSProperty("scrollTop", 200);
-  await expect(ui("log-text")).toContainText("line 149");
-  await ui("refresh-logs").click();
-  await expect(ui("empty-log")).toBeVisible();
+  await expect(ui("log-status")).toContainText("正在重连");
+  await toast.locator(".vl-toast-close").click();
+  await page.clock.fastForward(2050);
+  await expect.poll(() => logReads).toBe(3);
+  await expect(toast).not.toContainText("模拟读取失败");
+  await page.clock.fastForward(2050);
+  await expect(ui("log-latest")).toContainText("有 1 条新日志");
+  await expect(output).toHaveJSProperty("scrollTop", 200);
+  await expect(rows.last()).toHaveText("line 99");
+  await ui("log-latest").click();
+  await expect(rows.last()).toHaveText("new line 4");
+  await expect(rows).toHaveCount(100);
+  await ui("log-follow").click();
+  await page.clock.fastForward(5000);
+  await expect.poll(() => logReads).toBe(4);
+  await ui("log-follow").click();
+  await expect(rows.last()).toHaveText("new line 5");
+  const search = page.getByRole("textbox",{name:"搜索日志"});
+  await search.fill("NEW LINE");
+  await expect(rows).toHaveCount(2);
+  await search.fill("missing");
+  await expect(ui("empty-log")).toContainText("没有匹配的日志");
+  await search.clear();
+  await ui("log-limit").click();
+  await page.getByRole("option", {name:"最近 1,000 条",exact:true}).click();
+  await expect(rows).toHaveCount(1000);
+  await ui("workspace-menu").getByRole("button", {name:"网站列表",exact:true}).click();
+  await page.clock.fastForward(5000);
+  await expect.poll(() => logReads).toBe(6);
   await page.close();
 }
 
@@ -144,7 +165,7 @@ async function check(browser, width, height, colorScheme) {
       await check(browser, 1280, 770, theme);
     }
     console.log(
-      "PASS: 首次重试、新建网站防误关、弹窗隔离、保存后刷新失败、长文本和日志滚动位置",
+      "PASS: 首次重试、新建网站防误关、弹窗隔离、保存后刷新失败、长文本、日志增量追踪、暂停、搜索和滚动位置",
     );
   } finally {
     await browser.close();

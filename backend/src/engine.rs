@@ -136,9 +136,8 @@ pub fn render(
     std::fs::create_dir_all(&logs)?;
     let socket = app.instance.join("logs/engine.sock");
     let mut config = format!(
-        "user nginx;\nworker_processes auto;\npid /tmp/veydeck-nginx.pid;\nerror_log {}/error.log warn;\nevents {{ worker_connections 4096; }}\nhttp {{\ninclude /etc/nginx/mime.types;\ndefault_type application/octet-stream;\nserver_tokens off;\nsendfile on;\ndisable_symlinks on;\n{performance_directives}client_body_temp_path /tmp/veydeck-client-body;\nproxy_temp_path /tmp/veydeck-proxy;\nfastcgi_temp_path /tmp/veydeck-fastcgi;\nuwsgi_temp_path /tmp/veydeck-uwsgi;\nscgi_temp_path /tmp/veydeck-scgi;\nmap $http_upgrade $connection_upgrade {{ default upgrade; '' close; }}\nlog_format website escape=json '{{\"requestId\":\"$request_id\",\"time\":\"$time_iso8601\",\"remote\":\"$remote_addr\",\"method\":\"$request_method\",\"uri\":\"$request_uri\",\"status\":$status,\"host\":\"$host\",\"site\":\"$website_id\",\"revision\":\"{}\"}}';\nserver {{ listen unix:{}; set $website_id internal; access_log off; location = /revision {{ default_type text/plain; return 200 '{}'; }} location / {{ return 404; }} }}\n",
+        "user nginx;\nworker_processes auto;\npid /tmp/veydeck-nginx.pid;\nerror_log {}/error.log warn;\nevents {{ worker_connections 4096; }}\nhttp {{\ninclude /etc/nginx/mime.types;\ndefault_type application/octet-stream;\nserver_tokens off;\nsendfile on;\ndisable_symlinks on;\n{performance_directives}client_body_temp_path /tmp/veydeck-client-body;\nproxy_temp_path /tmp/veydeck-proxy;\nfastcgi_temp_path /tmp/veydeck-fastcgi;\nuwsgi_temp_path /tmp/veydeck-uwsgi;\nscgi_temp_path /tmp/veydeck-scgi;\nmap $http_upgrade $connection_upgrade {{ default upgrade; '' close; }}\nlog_format website '$remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\" \"$host\" $request_time $request_id';\nserver {{ listen unix:{}; access_log off; location = /revision {{ default_type text/plain; return 200 '{}'; }} location / {{ return 404; }} }}\n",
         logs.display(),
-        id,
         socket.display(),
         id
     );
@@ -160,7 +159,7 @@ pub fn render(
         } else {
             ""
         };
-        config.push_str(&format!("server {{ listen {address}{tls}{ipv6} default_server; server_name _; set $website_id default; access_log {}/access.log website;",logs.display()));
+        config.push_str(&format!("server {{ listen {address}{tls}{ipv6} default_server; server_name _; access_log {}/access.log website;",logs.display()));
         if let Some(cert) = cert {
             config.push_str(&certificate_config(app, cert)?);
         }
@@ -193,7 +192,7 @@ pub fn render(
         } else {
             names.join(" ")
         };
-        config.push_str(&format!("server {{\nlisten {address}{}{default};\nserver_name {};\nset $website_id '{}';\naccess_log {}/access.log website;\n",if site.certificate_id.is_some(){" ssl"}else{""},names,site.id,logs.display()));
+        config.push_str(&format!("server {{\nlisten {address}{}{default};\nserver_name {};\naccess_log {}/access.log website;\n",if site.certificate_id.is_some(){" ssl"}else{""},names,logs.display()));
         if site.ipv6_enabled {
             let tls = if site.certificate_id.is_some() {
                 " ssl"

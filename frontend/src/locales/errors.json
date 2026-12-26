@@ -143,6 +143,10 @@
     "zh-CN": "旧目录和目标目录同时存在，停止迁移以保留文件",
     "en-US": "Both the old and target directories exist. Migration stopped to preserve files."
   },
+  "LOG_LIMIT_INVALID": {
+    "zh-CN": "无效的日志条数",
+    "en-US": "Invalid log line limit."
+  },
   "LOG_TYPE_INVALID": {
     "zh-CN": "未知日志类型",
     "en-US": "Unknown log type."

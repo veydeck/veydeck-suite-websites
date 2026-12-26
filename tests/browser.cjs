@@ -9,7 +9,7 @@ const assert=require('node:assert/strict');
   await page.goto(process.env.WEBSITE_BASE);
   const menu=page.locator('[data-ui="workspace-menu"]');
   async function go(name){await menu.getByRole('button',{name,exact:true}).click();}
-  assert.deepEqual(await menu.getByRole('button').allTextContents(),['网站列表','证书列表','自签证书','上传证书','性能','日志','备份']);
+  assert.deepEqual(await menu.getByRole('button').allTextContents(),['网站列表','证书列表','自签证书','上传证书','性能','Nginx 日志','备份']);
   assert.equal(await page.locator('.toolbar').count(),0);
   assert.equal(await page.locator('[data-page="website-manager"] .vl-tabs-nav').count(),0);
   await expect(menu.getByRole('button',{name:'网站列表',exact:true})).toHaveAttribute('aria-current','page');
@@ -78,14 +78,27 @@ const assert=require('node:assert/strict');
   await table.getByRole('button',{name:'详情',exact:true}).click();
   await page.getByRole('tab',{name:'网站日志',exact:true}).click();
   await expect(page.locator('[data-ui="site-log"]')).toContainText('GET /');
+  // 使用真实 Nginx 和管理 API 验证扩展格式、暂停、增量补取和关键词过滤。
+  const log=page.locator('[data-ui=site-log]');
+  const text=log.locator('[data-ui=log-text]');
+  await expect(text).toContainText(/"GET \/ HTTP\/1\.1" 200 \d+ "[^"]*" "[^"]*" "changed\.browser\.example" \d+\.\d+ [a-f0-9]{32}/);
+  await log.locator('[data-ui=log-follow]').click();
+  const search=log.getByRole('textbox',{name:'搜索日志'});
+  await search.fill('TAIL-CHECK');
+  await expect(log.locator('[data-ui=empty-log]')).toContainText('没有匹配');
+  await context.request.get(`http://127.0.0.1:${process.env.WEBSITE_PORT}/?tail-check`,{headers:{Host:'changed.browser.example'}});
+  await log.locator('[data-ui=log-follow]').click();
+  await expect(text).toContainText('GET /?tail-check HTTP/1.1');
+  await expect(text.locator('[data-slot=log-line]')).toHaveCount(1);
+  await search.clear();
   const selector=page.locator('[data-ui="site-log-kind"]');
   async function selectLog(label) {await selector.click();await page.getByRole('option',{name:label,exact:true}).click();}
   let releaseSlow;
   const slow=new Promise(resolve=>{releaseSlow=resolve});
   await page.route('**/api/logs?**',async route=>{
     const kind=new URL(route.request().url()).searchParams.get('kind');
-    if(kind==='error') {await slow;await route.fulfill({contentType:'application/json',body:JSON.stringify(['迟到的错误日志'])}).catch(()=>{});}
-    else await route.fulfill({contentType:'application/json',body:JSON.stringify([JSON.stringify({time:'2026-10-22T12:00:00Z',remote:'192.0.2.9',method:'GET',uri:'/latest',status:200,host:'browser.example'})])});
+    if(kind==='error') await slow;
+    await route.fulfill({json:{cursor:'test',reset:true,lines:[kind==='error'?'迟到的错误日志':'GET /latest']}}).catch(()=>{});
   });
   await selectLog('错误日志');
   await expect(page.locator('[data-ui="site-log"]')).not.toContainText('GET /');
@@ -102,13 +115,13 @@ const assert=require('node:assert/strict');
 
   await page.route('**/api/logs?**',async route=>{
     const kind=new URL(route.request().url()).searchParams.get('kind');
-    await route.fulfill({contentType:'application/json',body:JSON.stringify(kind==='error'?['服务 错误文本']: [JSON.stringify({remote:'192.0.2.10',method:'GET',uri:'/engine-access',status:444})])});
+    await route.fulfill({json:{cursor:'test',reset:true,lines:[kind==='error'?'服务 错误文本':'GET /engine-access']}});
   });
-  await go('日志');
-  await expect(page.locator('[data-ui="engine-log"]')).toContainText('服务 错误文本');
-  await page.locator('[data-ui="engine-log-kind"]').click();
-  await page.getByRole('option',{name:'未匹配网站的访问日志',exact:true}).click();
+  await go('Nginx 日志');
   await expect(page.locator('[data-ui="engine-log"]')).toContainText('GET /engine-access');
+  await page.locator('[data-ui="engine-log-kind"]').click();
+  await page.getByRole('option',{name:'Nginx 运行错误日志',exact:true}).click();
+  await expect(page.locator('[data-ui="engine-log"]')).toContainText('服务 错误文本');
   await page.unroute('**/api/logs?**');
   assert.equal(await page.getByRole('tab',{name:'WAF 防护',exact:true}).count(),0);
   // 证书列表、无名称上传、本地时间和完整详情。

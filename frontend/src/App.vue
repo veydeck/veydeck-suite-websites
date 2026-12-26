@@ -32,7 +32,6 @@ import CertificateAuthorities from "./CertificateAuthorities.vue";
 import LogViewer from "./LogViewer.vue";
 import PaginatedTable from "./PaginatedTable.vue";
 import PerformanceSettings from "./PerformanceSettings.vue";
-import { useLogs } from "./useLogs";
 const snapshot = ref<Snapshot>({
   sites: [],
   certificates: [],
@@ -62,7 +61,7 @@ const menuItems = computed(() => [
     label: t("设置"),
     children: [
       { key: "performance", label: t("性能") },
-      { key: "logs", label: t("日志") },
+      { key: "logs", label: t("Nginx 日志") },
       { key: "backup", label: t("备份") },
     ],
   },
@@ -153,22 +152,6 @@ const certificateDetails = computed(() => {
 const certificate = ref({ certificate: "", key: "" });
 const deleting = ref<Site | null>(null),
   deleteFiles = ref(false);
-const logKind = ref("access");
-const logSource = computed(() =>
-  editing.value
-    ? siteTab.value === "logs"
-      ? editing.value.id || null
-      : null
-    : tab.value === "logs"
-      ? ""
-      : null,
-);
-const {
-  lines: logLines,
-  loading: logsLoading,
-  loaded: logsLoaded,
-  refresh: readLogs,
-} = useLogs(logSource, logKind);
 /** 构造网站在节点上的实际目录。 */
 function directoryPath(site: Site) {
   return `${snapshot.value.hostDataDir}/sites/${site.directory}/index`;
@@ -287,19 +270,6 @@ async function openDirectory(site: Site | null = editing.value) {
       "请从 Veydeck 控制台打开网站管理，以使用文件管理应用",
     );
 }
-/** 切换工作区并读取对应事实。 */
-function openMenu(value: string) {
-  closeToast();
-  if (value === "logs") {
-    logKind.value = "error";
-  }
-}
-/** 网站详情日志仅查询选中网站。 */
-function openSiteTab(value: string) {
-  if (value === "logs") {
-    logKind.value = "access";
-  }
-}
 /** 按确认时的证书 ID 更新列表，避免重新读取失败后仍显示已删除的证书。 */
 async function removeCertificate() {
   const id = deletingCertificate.value?.id;
@@ -347,7 +317,7 @@ onBeforeUnmount(() => {
         v-model="tab"
         :items="menuItems"
         data-ui="workspace-menu"
-        @update:model-value="openMenu"
+        @update:model-value="closeToast()"
       />
     </aside>
     <main class="workspace-main" data-slot="main">
@@ -640,32 +610,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </template>
-        <template v-else-if="tab === 'logs'"
-          ><div class="section-toolbar">
-            <VeySelect
-              :placeholder="t('请选择')"
-              v-model="logKind"
-              :options="[
-                { value: 'error', label: t('运行错误日志') },
-                { value: 'access', label: t('未匹配网站的访问日志') },
-              ]"
-              data-ui="engine-log-kind"
-            /><VeyButton
-              :disabled="logsLoading"
-              data-ui="refresh-logs"
-              @click="readLogs()"
-              >{{ t("刷新") }}</VeyButton
-            >
-          </div>
-          <LogViewer
-            data-ui="engine-log"
-            :kind="logKind"
-            :lines="logLines"
-            :loading="logsLoading"
-            :loaded="logsLoaded"
-            @retry="readLogs()"
-          />
-        </template>
+        <LogViewer v-else-if="tab === 'logs'" data-ui="engine-log" />
       </div>
     </main>
   </div>
@@ -682,12 +627,7 @@ onBeforeUnmount(() => {
     @close="!busy && (editing = null)"
   >
     <div v-if="editing" class="editor" data-ui="site-editor">
-      <VeyTabs
-        v-if="editing.id"
-        v-model="siteTab"
-        :tabs="siteTabs"
-        @update:model-value="openSiteTab"
-      />
+      <VeyTabs v-if="editing.id" v-model="siteTab" :tabs="siteTabs" />
       <template v-if="siteTab === 'settings'">
         <div class="grid">
           <label
@@ -822,32 +762,12 @@ onBeforeUnmount(() => {
           </p></template
         >
       </template>
-      <template v-else-if="siteTab === 'logs'"
-        ><div class="section-toolbar">
-          <VeySelect
-            :placeholder="t('请选择')"
-            v-model="logKind"
-            :options="[
-              { value: 'access', label: t('访问日志') },
-              { value: 'error', label: t('错误日志') },
-            ]"
-            data-ui="site-log-kind"
-          /><VeyButton
-            :disabled="logsLoading"
-            data-ui="refresh-logs"
-            @click="readLogs()"
-            >{{ t("刷新") }}</VeyButton
-          >
-        </div>
-        <LogViewer
-          data-ui="site-log"
-          :kind="logKind"
-          :lines="logLines"
-          :loading="logsLoading"
-          :loaded="logsLoaded"
-          @retry="readLogs()"
-        />
-      </template>
+      <LogViewer
+        v-else-if="siteTab === 'logs'"
+        :key="editing.id"
+        :site="editing.id"
+        data-ui="site-log"
+      />
     </div>
     <template #footer
       ><VeyButton :disabled="busy" @click="editing = null">{{

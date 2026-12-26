@@ -5,6 +5,7 @@ mod engine;
 mod error;
 mod files;
 mod local_ca;
+mod logs;
 mod maintenance;
 mod migration;
 mod model;

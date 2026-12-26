@@ -1,18 +1,26 @@
-/** 验证日志转换保留内容。 */
+/** 高亮只附加颜色，不改写 Nginx 原始字段或未知内容。 */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { logEntries } from '../frontend/src/logs.ts';
-test('访问日志显示来源、请求和状态',()=>{
- const [entry]=logEntries([JSON.stringify({time:'2026-10-22T12:00:00Z',remote:'2001:db8::1',method:'GET',uri:'/中文',status:404,host:'example.com'})]);
- assert.equal(entry.source,'2001:db8::1');assert.equal(entry.request,'GET /中文');assert.equal(entry.status,'404');assert.equal(entry.detail,'example.com');assert.notEqual(entry.time,'—');
+import { logParts } from '../frontend/src/logs.ts';
+
+test('扩展 Combined 日志保留字段、转义、IPv6 和原始时间', () => {
+  for (const [method, status, tone] of [
+    ['GET', 200, 'success'], ['POST', 301, 'warning'], ['DELETE', 404, 'danger'], ['PUT', 502, 'critical'],
+  ]) {
+    const line = String.raw`2001:db8::1 - - [26/Dec/2026:09:57:17 +0800] "${method} /中文?q=1 HTTP/2.0" ${status} 23 "-" "agent\x22test" "example.com" 0.023 abc123`;
+    const parts = logParts(line);
+    assert.equal(parts.map(p => p.text).join(''), line);
+    assert.equal(parts.find(p => p.text === String(status)).tone, tone);
+    assert.ok(parts.find(p => p.text === method).tone);
+    assert.equal(parts.find(p => p.text === '/中文?q=1').tone, 'warning');
+  }
 });
-test('无法解析及未知结构不丢弃原始文本',()=>{
- const lines=['不完整的日志 {',JSON.stringify({unexpected:'未知字段'}),'"文本日志"'];
- const entries=logEntries(lines);
- assert.equal(entries[0].detail,lines[0]);assert.equal(entries[1].detail,lines[1]);assert.equal(entries[2].detail,'文本日志');
-});
-test('日志时间按界面语言显示，原始请求和诊断不翻译',()=>{
- const lines=[JSON.stringify({time:'2026-10-22T12:00:00Z',remote:'127.0.0.1',method:'GET',uri:'/中文',status:200,host:'example.com'}),'原始诊断'];
- const zh=logEntries(lines,'zh-CN'),en=logEntries(lines,'en-US');
- assert.notEqual(zh[0].time,en[0].time);assert.equal(en[0].request,'GET /中文');assert.equal(en[1].detail,'原始诊断');
+
+test('保留错误级别、未知格式和未受信任的原文', () => {
+  for (const line of ['2026/12/26 09:57:00 [error] 12#12: *4 open failed', '<img src=x onerror=alert(1)>', '{"message":"旧日志"}', '']) {
+    const parts = logParts(line);
+    assert.equal(parts.map(p => p.text).join(''), line);
+    if (line.includes('[error]')) assert.equal(parts.find(p => p.text === '[error]').tone, 'danger');
+    else assert.deepEqual(parts, [{text:line}]);
+  }
 });

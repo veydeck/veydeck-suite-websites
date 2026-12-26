@@ -18,7 +18,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   if(uri==='/api/certificates'&&method==='POST')return route.fulfill({status:400,json:{code:'CERTIFICATE_KEY_MISMATCH',params:{},error:'证书和私钥不匹配'}});
   if(uri==='/api/backup')return route.fulfill({status:400,json:{code:'BACKUP_CONFIGURATION_BUSY',params:{},error:'发布过程中不能备份'}});
   if(uri.startsWith('/api/certificate-authorities/')&&uri.endsWith('/download')){rootDownloads++;return rootDownloads===1?route.fulfill({status:400,json:{code:'UNRECOGNIZED_ERROR',params:{},error:'未识别错误'}}):route.fulfill({status:401,json:{code:401,message:'会话已失效'}});}
-  if(uri==='/api/logs')return route.fulfill({json:new URL(route.request().url()).searchParams.get('kind')==='error'?['原始 Nginx 诊断']: [JSON.stringify({time:'2026-10-22T12:00:00Z',remote:'127.0.0.1',method:'GET',uri:'/original-path',status:200,host:'demo.example'})]});
+  if(uri==='/api/logs'){
+   const params=new URL(route.request().url()).searchParams;
+   const line=params.get('kind')==='error'?'原始 Nginx 诊断':'127.0.0.1 - - [26/Dec/2026:09:57:17 +0800] "GET /original-path HTTP/1.1" 200 42 "-" "Test" "demo.example" 0.001 abc';
+   return route.fulfill({json:{cursor:'1',reset:!params.has('cursor'),lines:params.has('cursor')?[]:[line]}});
+  }
   const file=path.join(__dirname,'../frontend/dist',uri==='/'?'index.html':uri);
   return route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'text/html'});
  });
@@ -50,10 +54,25 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   return item;
  }
  async function language(value){await page.evaluate(locale=>{window.currentLocale=locale;window.sendLocale();},value);await expect(ui.locator('html')).toHaveAttribute('lang',value);}
+ /** 全局日志和网站详情中的四个控件都应在桌面工具栏内同排居中。 */
+ async function checkLogToolbar(){
+  const toolbar=ui.locator('[data-ui=log-toolbar]');
+  await expect(toolbar).toBeVisible();
+  for(const locale of ['zh-CN','en-US']){
+   await language(locale);
+   await expect.poll(()=>toolbar.evaluate(bar=>{
+    const controls=Array.from(bar.children,el=>el.getBoundingClientRect());
+    const center=controls[0].top+controls[0].height/2;
+    return controls.length===4 && controls.every((rect,i)=>
+     Math.abs(rect.top+rect.height/2-center)<1 && (!i || rect.left>controls[i-1].right)
+    ) && bar.scrollWidth<=bar.clientWidth;
+   })).toBe(true);
+  }
+ }
  async function go(name){await menu.getByRole('button',{name,exact:true}).click();}
  async function noUntranslatedText(){const text=await ui.locator('body').innerText();assert.ok(!/\p{Script=Han}/u.test(text),text);}
  await expect(menu.getByRole('button',{name:'网站列表',exact:true})).toBeVisible();await language('en-US');
- assert.deepEqual(await menu.getByRole('button').allTextContents(),['Website list','Certificate list','Self-signed certificates','Upload certificate','Performance','Logs','Backup']);
+ assert.deepEqual(await menu.getByRole('button').allTextContents(),['Website list','Certificate list','Self-signed certificates','Upload certificate','Performance','Nginx logs','Backup']);
  await expect(ui.locator('html')).toHaveAttribute('lang','en-US');await noUntranslatedText();
  const table=ui.locator('[data-ui=sites-table]'),pager=table.locator('[data-ui=table-pagination]');
  await expect(pager.getByRole('button',{name:'Page 2',exact:true})).toBeVisible();
@@ -92,8 +111,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
  await level.fill('10');await panel.getByRole('button',{name:'Save and reload',exact:true}).click();await expect(level).toHaveAttribute('aria-invalid','true');await expect(panel).toContainText('higher levels use more CPU');await noUntranslatedText();
  await language('zh-CN');await expect(panel).toContainText('压缩级别');await expect(level).toHaveValue('10');await language('en-US');await level.fill('3');await panel.getByRole('button',{name:'Save and reload',exact:true}).click();await expectNotification('Saved and reloaded','success');
  await language('zh-CN');await level.fill('4');await panel.getByRole('button',{name:'保存并重载',exact:true}).click();await expectNotification('已保存并重载','success');await language('en-US');
- await go('Logs');await expect(ui.locator('[data-ui=log-text]')).toContainText('原始 Nginx 诊断');
- await ui.locator('[data-ui=engine-log-kind]').click();await ui.getByRole('option',{name:'Unmatched website access log',exact:true}).click();await expect(ui.locator('[data-ui=log-table]')).toContainText('GET /original-path');await noUntranslatedText();
+ await go('Nginx logs');
+ await expect(ui.locator('[data-ui=log-text]')).toContainText('GET /original-path');
+ await noUntranslatedText();
+ await checkLogToolbar();
+ await ui.locator('[data-ui=engine-log-kind]').click();
+ await ui.getByRole('option',{name:'Nginx error log',exact:true}).click();
+ await expect(ui.locator('[data-ui=log-text]')).toContainText('原始 Nginx 诊断');
  await go('Backup');await noUntranslatedText();await ui.getByRole('button',{name:'Download backup',exact:true}).click();await expectNotification('Wait for the configuration change to finish before backing up.');await language('zh-CN');await ui.getByRole('button',{name:'下载备份',exact:true}).click();await expectNotification('发布过程中不能备份');await language('en-US');
  // 保存生效后的刷新失败只发送一条警告，避免误导用户再次保存。
  await go('Website list');
@@ -102,6 +126,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
  await ui.locator('[data-ui=edit-site]').first().click();
  await ui.locator('[data-ui=save-site]').click();
  await expectNotification('Changes applied. The list could not be refreshed.','warning');
+ await ui.getByRole('tab',{name:'Website logs',exact:true}).click();
+ await checkLogToolbar();
  await ui.getByRole('button',{name:'Close',exact:true}).last().click();
  // 英文按钮比中文长，确认表格中的操作没有被单元格裁剪。
  for(const [label,id]of [['Website list','sites-table'],['Certificate list','certificates-table'],['Self-signed certificates','authorities-table']]){
@@ -111,5 +137,5 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
  }
  await page.setViewportSize({width:480,height:760});assert.equal(await ui.locator('html').evaluate(el=>el.scrollWidth<=innerWidth),true);
  await language('zh-CN');await expect(menu.getByRole('button',{name:'自签证书',exact:true})).toHaveAttribute('aria-current','page');await language('en-US');
- assert.equal(await page.evaluate(()=>notifications.length),notificationCount);assert.deepEqual(errors,[]);console.log('PASS: SDK 浏览器/主控语言、全页英文、实时切换、输入与页码保留、主控通知类型与去重、日期、原始日志、英文布局与窄窗口');
+ assert.equal(await page.evaluate(()=>notifications.length),notificationCount);assert.deepEqual(errors,[]);console.log('PASS: SDK 浏览器/主控语言、全页英文、实时切换、输入与页码保留、主控通知类型与去重、日期、原始日志、英文布局与窄窗口、两处日志工具栏同排显示');
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exit(1)});

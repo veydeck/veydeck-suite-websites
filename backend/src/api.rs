@@ -34,7 +34,7 @@ pub fn router() -> Router<Arc<App>> {
             "/api/certificates/{id}",
             axum::routing::delete(delete_certificate),
         )
-        .route("/api/logs", get(logs))
+        .route("/api/logs", get(crate::logs::read))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
 }
 /// 汇总草稿、当前发布、证书和运行能力供工作台读取。
@@ -357,39 +357,6 @@ pub fn recover(app: &App) -> Result<()> {
         }
     }
     Ok(())
-}
-#[derive(Deserialize)]
-struct LogQuery {
-    #[serde(default)]
-    kind: String,
-    site: Option<String>,
-}
-/// 按固定日志类型读取有界尾部，避免任意路径访问。
-async fn logs(State(app): State<Arc<App>>, Query(query): Query<LogQuery>) -> Result<Json<Value>> {
-    use std::io::{Read, Seek, SeekFrom};
-    let name = match query.kind.as_str() {
-        "access" => "access.log",
-        "error" => "error.log",
-        _ => return Err(Error::bad("LOG_TYPE_INVALID", "未知日志类型")),
-    };
-    let directory = if let Some(id) = &query.site {
-        let site = app.db()?.site(id)?;
-        app.instance.join("logs/sites").join(site.directory)
-    } else {
-        app.instance.join("logs/nginx")
-    };
-    let mut file = match std::fs::File::open(directory.join(name)) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Json(json!([]))),
-        Err(e) => return Err(e.into()),
-    };
-    let size = file.metadata()?.len();
-    file.seek(SeekFrom::Start(size.saturating_sub(1024 * 1024)))?;
-    let mut data = vec![];
-    file.read_to_end(&mut data)?;
-    let text = String::from_utf8_lossy(&data);
-    let lines: Vec<_> = text.lines().rev().take(500).collect();
-    Ok(Json(json!(lines)))
 }
 /// 提交成功操作的可信平台审计事件。
 pub(crate) async fn audit(app: Arc<App>, code: &str, label: &str, headers: &HeaderMap) {

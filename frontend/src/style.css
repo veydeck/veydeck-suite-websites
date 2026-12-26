@@ -98,15 +98,6 @@ textarea:focus {
   outline: 2px solid var(--vdl-primary);
   outline-offset: 1px;
 }
-.log {
-  padding: 12px;
-  min-height: 220px;
-  background: var(--vdl-bg-panel);
-  border: 1px solid var(--vdl-border-subtle);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.7;
-}
 .path {
   overflow-wrap: anywhere;
   padding: 10px;
@@ -151,11 +142,6 @@ small {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-[data-ui="site-log-kind"],
-[data-ui="engine-log-kind"] {
-  width: 240px;
-  max-width: 100%;
-}
 
 .certificate-upload {
   max-width: 800px;
@@ -186,21 +172,6 @@ small {
   margin: 0;
 }
 
-/* 日志只滚动内容区，刷新不卸载当前输出。 */
-.content:has(> .log-viewer) {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.log-viewer {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-.log-viewer .log {
-  margin: 0;
-  min-height: 100%;
-}
 .region-state {
   flex: 1;
   display: grid;
